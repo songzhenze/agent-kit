@@ -6,3 +6,5 @@
 !src/*.ts
 !examples/
 !examples/*.ts
+!src/channels/
+!src/channels/*.ts

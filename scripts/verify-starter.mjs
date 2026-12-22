@@ -63,25 +63,29 @@ async function inspect(target) {
   const read = (file) => readFile(join(target, file), 'utf8');
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.name, name);
-  assert.ok(!pkg.scripts.new && !pkg.scripts['verify:starter']);
-  for (const version of Object.values({ ...pkg.dependencies, ...pkg.devDependencies }))
+  assert.ok(pkg.scripts.wecom && pkg.scripts['demo:wecom']);
+  assert.ok((await read('README.md')).includes('(WECOM.md)'));
+  assert.ok((await read('WECOM.md')).includes('WECOM_BOT_ID'));
+  assert.ok(!pkg.scripts.new && !pkg.scripts['verify:starter'] && !pkg.scripts['verify:wecom']);
+  for (const version of Object.values({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.devDependencies }))
     assert.match(version, /^[~^]?\d+\.\d+\.\d+$/);
   assert.doesNotMatch(await read('pnpm-lock.yaml'), /\b(?:file|link|workspace|https?|git\+https):/);
   assert.ok((await read('README.md')).includes('(OPERATIONS.md)'));
   assert.match(await read('OPERATIONS.md'), /recover/);
   const example = await read('.env.example');
-  for (const key of ['RUN_TOKEN', 'REVIEW_TOKEN', 'MODEL_API_KEY', 'DATABASE_URL'])
+  for (const key of ['RUN_TOKEN', 'REVIEW_TOKEN', 'MODEL_API_KEY', 'DATABASE_URL', 'WECOM_BOT_SECRET',
+    'WECOM_BOT_ID', 'WECOM_WEBHOOK_KEY', 'WECOM_RUN_USERS', 'WECOM_REVIEW_USER', 'WECOM_GROUP_IDS', 'WECOM_BOT_NAME'])
     assert.match(example, new RegExp('^' + key + '=$', 'm'));
   const files = await readdir(target, { recursive: true, withFileTypes: true });
   for (const entry of files) {
     const file = relative(target, join(entry.parentPath, entry.name)).split(sep).join('/');
     assert.ok(!entry.isSymbolicLink());
     if (entry.isDirectory()) {
-      assert.ok(['src', 'tests', 'examples'].includes(file));
+      assert.ok(['src', 'src/channels', 'tests', 'examples'].includes(file));
       continue;
     }
     assert.ok(entry.isFile());
-    assert.match(file, /^(?:(?:src|tests|examples)\/[\w.-]+\.ts|(?:README\.md|OPERATIONS\.md|package\.json|pnpm-lock\.yaml|tsconfig\.json|Dockerfile|\.env\.example|\.gitignore|\.dockerignore|LICENSE(?:\.md)?))$/);
+    assert.match(file, /^(?:(?:src(?:\/channels)?|tests|examples)\/[\w.-]+\.ts|(?:README\.md|WECOM\.md|OPERATIONS\.md|package\.json|pnpm-lock\.yaml|tsconfig\.json|Dockerfile|\.env\.example|\.gitignore|\.dockerignore|LICENSE(?:\.md)?))$/);
     const text = await read(file);
     assert.ok(!text.includes(root) && !text.includes('@chugou/agent-kit'));
     assert.doesNotMatch(text, /-----BEGIN [^-]*PRIVATE KEY|\b(?:sk-|ghp_)[\w-]{20,}/);
@@ -149,7 +153,7 @@ async function main() {
     await command(node, generate, root, 1);
     assert.equal(await readFile(readme, 'utf8'), 'keep-me');
     console.log('sample-agent 已独立生成，文件和依赖检查通过，重复生成未覆盖原文件。');
-    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo']]) {
+    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:wecom']]) {
       phase = 'pnpm ' + args.join(' ');
       await command('pnpm', args, target);
       console.log(phase + ' 通过。');

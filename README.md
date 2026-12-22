@@ -1,6 +1,6 @@
 # 初构 Agent Kit
 
-为独立的客户项目提供 TypeScript 运行时、HTTP 入口和项目生成器。可直接处理结构化提取，或在模型生成草稿后暂停，由有权限的人确认后再执行写操作。所有示例默认离线，演示无需模型账号。
+为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。可直接处理结构化提取，或在模型生成草稿后暂停，由有权限的人确认后再执行写操作。离线演示无需模型或企微账号。
 
 ## 先跑起来
 
@@ -22,7 +22,15 @@ pnpm test
 pnpm demo
 ```
 
-这会生成独立的源码、依赖锁、测试、HTTP 服务和 Dockerfile。父目录须存在，目标目录须不存在。目录名以小写字母开头，可含小写字母、数字、短横线。脚手架使用文件白名单，不复制已有的 .env、数据和依赖目录。生成项目的 `examples/agent.ts` 是新增业务逻辑的起点。生成的是源码快照，底座后续更新需要显式合并和验证。
+这会生成独立的源码、依赖锁、测试、HTTP 服务、企微示例和 Dockerfile。父目录须存在，目标目录须不存在。目录名以小写字母开头，可含小写字母、数字、短横线。脚手架使用文件白名单，不复制已有的 .env、数据和依赖目录。生成项目的 `examples/agent.ts` 是新增业务逻辑的起点。生成的是源码快照，底座后续更新需要显式合并和验证。
+
+## 接入企业微信
+
+执行 `pnpm demo:wecom` 离线体验文本处理、追问、审批和重复消息去重。生成的独立项目也有同一命令。运行 `pnpm verify:wecom` 可在本仓库用官方 SDK 连接本机模拟服务。
+
+要接收真实消息，按[企微接入与验收](docs/wecom.md)配置内部智能机器人，再运行 `pnpm build && pnpm wecom`。默认只允许名单内成员单聊。指定群 ID 后可在群内使用，指定独立审核人后开启 `/draft`。普通任务回复原会话，草稿全文和按钮只发审核人私聊。原 HTTP 服务独立运行。可选群 Webhook 只推送状态。
+
+[渠道路由](src/channels/router.ts)复用运行时授权、去重与审批，处理异步消息、持久会话和失败补发。用 [Route](src/channels/types.ts) 定义业务追问和任务选择，用 [企微适配器](src/channels/wecom.ts) 解析和发送消息。当前支持文本、补充输入、会话重置和按钮事件，个人微信和微信客服尚未接入。
 
 ## 如何定义一个任务
 
@@ -62,7 +70,7 @@ try {
 | 定义输入输出、提示、业务版本和谁能发起 | [示例任务](examples/agents.ts) 中的 `extract` 和 `draftExample` |
 | 对接只读资料 | `reader.read` 接收校验后的输入和服务端上下文，返回值须通过 `reader.output`。模型看到的是 `{ input, source }` |
 | 校验事实和计算规则 | `validate(output, input, source)` 必须返回 true 才能继续。金额和业务规则应由应用代码核实 |
-| 审批后写入系统 | `action.authorize` 检查审核权限，`current` 只读核对当前版本，`execute` 使用 `idempotencyKey` 并返回确认回执。参考 [示例](examples/agents.ts) |
+| 审批后写入系统 | `action.authorize` 检查审核权限，`current` 只读核对当前版本，`execute` 使用 `idempotencyKey` 并返回确认回执。参考 [草稿示例](examples/draft.ts) |
 | 接入模型 | 使用 [LangChain.js 适配器](src/model.ts) 或实现 [Model](src/types.ts)。详见 [运维说明](docs/operations.md) |
 | 持久化和观测 | `storage` 传入 SQLite 或 PostgreSQL，`onEvent` 默认仅收到状态、错误码、用量和耗时等元数据 |
 | 接入已有应用 | 通过 [SDK 入口](src/index.ts) 或 [HTTP 适配器](src/http.ts) 注入可信身份，密钥只留在服务端 |
@@ -122,6 +130,8 @@ unset RUN_TOKEN REVIEW_TOKEN
 | `pnpm test` | 离线模型、模拟协议响应、审批、预算、HTTP、并发、SQLite 跨进程重启与写后崩溃。未设置 TEST_DATABASE_URL 时跳过 PostgreSQL 相关测试 |
 | `TEST_DATABASE_URL="$TEST_DB" pnpm test` | TEST_DB 指向临时专用 PostgreSQL 数据库，增加真实连接池竞争、重启和故障恢复验证。测试会建表，不可使用业务库 |
 | `pnpm verify:starter` | 在临时目录生成独立源码，使用本机已缓存的依赖离线安装、测试、演示、启动本地 HTTP 并核验请求。需要本机回环权限 |
+| `pnpm demo:wecom` | 不联网的企微文本、追问、私聊审核和去重演示 |
+| `pnpm verify:wecom` | 使用官方 SDK 与本机 WebSocket 模拟服务互发消息，需要回环权限和可选依赖 |
 | `pnpm demo` | 两个通用示例，实际写入一次临时 SQLite 数据库 |
 
-详细结果见[第一阶段验收记录](docs/verification.md)。交付前检查 [部署、故障恢复与升级](docs/operations.md) 和 [选型与架构](docs/architecture.md)。内置模型协议测试使用真实 LangChain 客户端和模拟网络响应。供应商兼容、生产网络、权限体系与容器运行环境仍需按目标项目验收。
+详细结果见[验收记录](docs/verification.md)。交付前检查 [部署、故障恢复与升级](docs/operations.md) 和 [选型与架构](docs/architecture.md)。内置模型协议测试使用真实 LangChain 客户端和模拟网络响应。供应商兼容、生产网络、权限体系与容器运行环境仍需按目标项目验收。

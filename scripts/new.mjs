@@ -13,15 +13,19 @@ async function create(path) {
     throw new Error('目录名限 64 位，使用小写字母、数字和短横线，以字母开头。');
   // mkdir is intentionally exclusive. Never merge into or overwrite an existing project.
   await mkdir(target);
-  for (const dir of ['src', 'examples', 'tests']) await mkdir(join(target, dir));
+  for (const dir of ['src', 'src/channels', 'examples', 'tests']) await mkdir(join(target, dir));
   const save = (path, content) => writeFile(join(target, path), content, { flag: 'wx' });
   for (const file of [
     'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/model.ts', 'src/http.ts',
+    'src/channels/types.ts', 'src/channels/text.ts', 'src/channels/store.ts', 'src/channels/router.ts',
+    'src/channels/wecom.ts', 'src/channels/client.ts', 'examples/draft.ts', 'examples/bot.ts',
+    'tests/channels.test.ts', 'tests/wecom.test.ts',
     'src/index.ts', 'src/runtime.ts', 'src/storage.ts', 'src/service.ts',
     'pnpm-lock.yaml', 'tsconfig.json', '.env.example', '.gitignore', '.dockerignore', 'Dockerfile',
   ]) await copyFile(join(root, file), join(target, file));
   await copyFile(join(root, 'docs/operations.md'), join(target, 'OPERATIONS.md'));
-  for (const file of ['agent.ts', 'demo.ts', 'server.ts', 'agent.test.ts']) {
+  await copyFile(join(root, 'docs/wecom.md'), join(target, 'WECOM.md'));
+  for (const file of ['wecom.ts', 'agent.ts', 'demo.ts', 'server.ts', 'agent.test.ts']) {
     const content = (await read('starter/' + file)).replaceAll('starter-agent', name);
     await save(file.endsWith('.test.ts') ? 'tests/' + file : 'examples/' + file,
       file.endsWith('.test.ts') ? content.replace("from './agent.js'", "from '../examples/agent.js'") : content);
@@ -31,6 +35,7 @@ async function create(path) {
   pkg.description = 'Standalone Agent project';
   delete pkg.scripts.new;
   delete pkg.scripts['verify:starter'];
+  delete pkg.scripts['verify:wecom'];
   await save('package.json', JSON.stringify(pkg, null, 2) + '\n');
   await save('README.md', (await read('starter/README.md'))
     .replaceAll('starter-agent', name).replace('../docs/operations.md', 'OPERATIONS.md'));

@@ -12,7 +12,10 @@
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && node --test --test-concurrency=1 dist/tests/*.test.js",
     "demo": "pnpm run build && node dist/examples/demo.js",
+    "demo:wecom": "pnpm run build && node dist/examples/wecom.js --demo",
+    "wecom": "node --env-file-if-exists=.env dist/examples/wecom.js",
     "start": "node --env-file-if-exists=.env dist/examples/server.js",
+    "verify:wecom": "pnpm run build && node scripts/verify-wecom.mjs",
     "verify:starter": "node scripts/verify-starter.mjs",
     "new": "node scripts/new.mjs"
   },
@@ -26,6 +29,7 @@
     "pg": "^8.16.3",
     "zod": "^4.6.6"
   },
+  "optionalDependencies": { "@wecom/aibot-node-sdk": "1.0.7" },
   "devDependencies": {
     "@types/node": "^24.10.0",
     "@types/pg": "^8.15.5",

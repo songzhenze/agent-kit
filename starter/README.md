@@ -23,3 +23,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 本工程带有底座源码快照与锁文件，移动后可独立构建。不要提交 .env 或数据目录。
 
 接入真实系统前参阅[运行、恢复和交付手册](../docs/operations.md)。
+
+## 企业微信机器人
+
+运行 `pnpm demo:wecom` 可离线验证摘要、补充内容和审批。接入内部智能机器人时参阅[企微配置与验收](WECOM.md)，按需运行 `pnpm build && pnpm wecom`。启用审核后写入本地示例草稿库，上线前替换为客户自己的业务逻辑。
