@@ -1,0 +1,35 @@
+{
+  "name": "@chugou/agent-kit",
+  "version": "0.1.0",
+  "description": "Standalone typed agent runtime with durable, reviewed actions",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.13 <25" },
+  "packageManager": "pnpm@10.30.3",
+  "exports": { ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js" } },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test --test-concurrency=1 dist/tests/*.test.js",
+    "demo": "pnpm run build && node dist/examples/demo.js",
+    "start": "node --env-file-if-exists=.env dist/examples/server.js",
+    "verify:starter": "node scripts/verify-starter.mjs",
+    "new": "node scripts/new.mjs"
+  },
+  "dependencies": {
+    "@langchain/core": "1.5.6",
+    "@langchain/langgraph": "1.8.1",
+    "@langchain/langgraph-checkpoint": "1.2.3",
+    "@langchain/langgraph-checkpoint-postgres": "1.2.0",
+    "@langchain/langgraph-checkpoint-sqlite": "1.1.1",
+    "@langchain/openai": "1.9.0",
+    "pg": "^8.16.3",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/pg": "^8.15.5",
+    "typescript": "~5.9.3"
+  },
+  "pnpm": {"onlyBuiltDependencies": ["better-sqlite3"]}
+}

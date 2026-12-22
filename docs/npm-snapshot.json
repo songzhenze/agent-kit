@@ -1,0 +1,80 @@
+{
+  "checked": "2026-12-22",
+  "downloadsPeriod": [
+    "2026-11-21",
+    "2026-12-20"
+  ],
+  "releasesPeriod": [
+    "2026-09-23",
+    "2026-12-21"
+  ],
+  "releasesFilter": "Published non-deprecated x.y.z versions by npm publish timestamp in UTC. Includes 0.x. Counts do not determine stability.",
+  "packages": [
+    {
+      "package": "@langchain/langgraph",
+      "version": "1.8.1",
+      "release": "2026-12-14",
+      "license": "MIT",
+      "node": ">=18",
+      "downloads": 22536844,
+      "releases": 23,
+      "registry": "https://registry.npmjs.org/@langchain%2Flanggraph",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/@langchain%2Flanggraph"
+    },
+    {
+      "package": "langchain",
+      "version": "1.6.13",
+      "release": "2026-12-18",
+      "license": "MIT",
+      "node": ">=20",
+      "downloads": 17416315,
+      "releases": 21,
+      "registry": "https://registry.npmjs.org/langchain",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/langchain"
+    },
+    {
+      "package": "@mastra/core",
+      "version": "1.91.0",
+      "release": "2026-12-18",
+      "license": "Apache-2.0",
+      "node": ">=22.13.0",
+      "downloads": 15169804,
+      "releases": 23,
+      "registry": "https://registry.npmjs.org/@mastra%2Fcore",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/@mastra%2Fcore"
+    },
+    {
+      "package": "ai",
+      "version": "7.1.17",
+      "release": "2026-12-21",
+      "license": "Apache-2.0",
+      "node": ">=22",
+      "downloads": 202040031,
+      "releases": 193,
+      "registry": "https://registry.npmjs.org/ai",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/ai"
+    },
+    {
+      "package": "@openai/agents",
+      "version": "0.25.0",
+      "release": "2026-12-21",
+      "license": "MIT",
+      "node": null,
+      "downloads": 9214768,
+      "releases": 9,
+      "registry": "https://registry.npmjs.org/@openai%2Fagents",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/@openai%2Fagents"
+    },
+    {
+      "package": "@google/adk",
+      "version": "2.7.0",
+      "release": "2026-12-18",
+      "license": "Apache-2.0",
+      "node": null,
+      "downloads": 2074231,
+      "releases": 7,
+      "registry": "https://registry.npmjs.org/@google%2Fadk",
+      "stats": "https://api.npmjs.org/downloads/point/2026-11-21:2026-12-20/@google%2Fadk"
+    }
+  ]
+}

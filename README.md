@@ -1,0 +1,127 @@
+# 初构 Agent Kit
+
+为独立的客户项目提供 TypeScript 运行时、HTTP 入口和项目生成器。可直接处理结构化提取，或在模型生成草稿后暂停，由有权限的人确认后再执行写操作。所有示例默认离线，演示无需模型账号。
+
+## 先跑起来
+
+使用 Node.js 24.13 及以上的 24 系列和 pnpm 10.30.3。在本项目目录执行以下命令。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm demo
+pnpm test
+```
+
+演示提取“周会”的两条待办，再根据测试资料生成一份草稿。审批前草稿库为零条，重开数据库后模拟批准一次，重复批准被拦截，最终只有一条。运行结束会清理演示用临时目录。
+
+```sh
+pnpm new ../my-agent
+cd ../my-agent
+pnpm install --frozen-lockfile
+pnpm test
+pnpm demo
+```
+
+这会生成独立的源码、依赖锁、测试、HTTP 服务和 Dockerfile。父目录须存在，目标目录须不存在。目录名以小写字母开头，可含小写字母、数字、短横线。脚手架使用文件白名单，不复制已有的 .env、数据和依赖目录。生成项目的 `examples/agent.ts` 是新增业务逻辑的起点。生成的是源码快照，底座后续更新需要显式合并和验证。
+
+## 如何定义一个任务
+
+用 `defineAgent` 定义边界，`createRuntime` 提供任务管理。下例可在本工程 `examples/` 下作为独立的 TypeScript 模块运行。
+
+```ts
+import { z } from 'zod';
+import { createRuntime, defineAgent, fakeModel } from '../src/index.js';
+
+const summary = defineAgent({
+  id: 'summary', version: '1',
+  input: z.strictObject({ text: z.string().trim().min(1).max(1000) }),
+  output: z.strictObject({ summary: z.string().min(1).max(120) }),
+  system: '从输入提取一句摘要，只用原文信息。',
+  authorize: (actor) => actor.roles.includes('run'),
+});
+const app = createRuntime({
+  project: 'notes',
+  model: fakeModel(() => ({ summary: '下周开会' })),
+});
+try {
+  app.register(summary);
+  const task = await app.start('summary', { text: '下周开会' }, {
+    actor: { id: 'user-01', roles: ['run'] },
+    requestKey: 'event-01',
+  });
+  console.log(task.status, task.result);
+} finally {
+  await app.close();
+}
+```
+
+运行时每次调用一个模型，允许一个可选的只读工具和一个需审批的写工具。单次提取直接使用模型接口。带审批的流程使用 LangGraph.js 的 StateGraph、interrupt 和 Command。多步骤自主规划、多 Agent 调度、RAG、可视化界面均未内置。
+
+| 要做的事 | 从哪里改 |
+| --- | --- |
+| 定义输入输出、提示、业务版本和谁能发起 | [示例任务](examples/agents.ts) 中的 `extract` 和 `draftExample` |
+| 对接只读资料 | `reader.read` 接收校验后的输入和服务端上下文，返回值须通过 `reader.output`。模型看到的是 `{ input, source }` |
+| 校验事实和计算规则 | `validate(output, input, source)` 必须返回 true 才能继续。金额和业务规则应由应用代码核实 |
+| 审批后写入系统 | `action.authorize` 检查审核权限，`current` 只读核对当前版本，`execute` 使用 `idempotencyKey` 并返回确认回执。参考 [示例](examples/agents.ts) |
+| 接入模型 | 使用 [LangChain.js 适配器](src/model.ts) 或实现 [Model](src/types.ts)。详见 [运维说明](docs/operations.md) |
+| 持久化和观测 | `storage` 传入 SQLite 或 PostgreSQL，`onEvent` 默认仅收到状态、错误码、用量和耗时等元数据 |
+| 接入已有应用 | 通过 [SDK 入口](src/index.ts) 或 [HTTP 适配器](src/http.ts) 注入可信身份，密钥只留在服务端 |
+
+示例注册了两个 Agent，共享同一套底座。客户字段、行业规则、第三方接口和访问策略保留在各自的应用里。货代的海运与空运场景只在[设计说明](docs/architecture.md)列出了扩展需求。
+
+## 试用 HTTP 服务
+
+本机启动时可在同一终端临时生成两枚不同的令牌。示例默认绑定本地回环。运行前确认当前终端没有设置外部的 DATABASE_URL 和生产配置。
+
+```sh
+export RUN_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+export REVIEW_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+pnpm build
+MODEL_MODE=offline node dist/examples/server.js &
+agent_pid=$!
+```
+
+看到 `Agent HTTP listening 127.0.0.1 4380` 后，在同一终端创建草稿并读取待审对象。重复请求沿用相同的 `requestKey`。
+
+```sh
+base=http://127.0.0.1:4380
+curl -sS "$base/tasks" -H "Authorization: Bearer $RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"agent":"draft","requestKey":"draft-001","input":{"text":"下周讨论项目安排"}}'
+```
+
+查看返回的 `task.id`、`task.result`、`task.revision` 和 `task.expiresAt`。将任务编号和版本填入下一段命令。以下批准只用于示例草稿库，若要拒绝则将 approve 改为 false。
+
+```sh
+task_id='替换为返回的任务编号'
+revision=1
+curl -sS "$base/tasks/$task_id" -H "Authorization: Bearer $REVIEW_TOKEN"
+curl -sS "$base/tasks/$task_id/decision" -H "Authorization: Bearer $REVIEW_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"approve\":true,\"revision\":$revision}"
+kill "$agent_pid"
+unset RUN_TOKEN REVIEW_TOKEN
+```
+
+常规启动可根据 [.env.example](.env.example) 创建本地 .env，再用 `pnpm build && pnpm start`。两个令牌对应固定示例身份。生产接入需要替换身份验证。HTTP 服务与静态站点可独立部署。
+
+| 路径 | 请求与权限 |
+| --- | --- |
+| `POST /tasks` | 发起人提交 agent、requestKey、input。一个项目内 requestKey 唯一，重试可取回原任务，不同内容或身份冲突返回 409 |
+| `GET /tasks/<id>` | 当前仍有权限的发起人或对应审核人查看任务。等待超时会在访问时标为 expired |
+| `POST /tasks/<id>/decision` | 审核人提交 approve 布尔值和所见 revision。只执行已保存快照，禁止在审批请求中替换参数 |
+| `POST /tasks/<id>/cancel` | 有查看权限者可取消 running 或 waiting 任务。可传空请求或空 JSON 对象 |
+
+请求使用 Bearer 令牌，JSON 请求体上限 64 KiB。返回 200 表示获得任务记录，**还需检查 task.status**。`waiting` 须人工决定，`succeeded` 表示成功，`uncertain` 需先查下游回执。请求错误会返回 `{ "error": "错误码" }`。服务按请求同步执行到等待点或终态，客户端断开不代表写入已撤销。
+
+## 验收与交付
+
+| 命令 | 覆盖 |
+| --- | --- |
+| `pnpm typecheck` | TypeScript 严格检查 |
+| `pnpm test` | 离线模型、模拟协议响应、审批、预算、HTTP、并发、SQLite 跨进程重启与写后崩溃。未设置 TEST_DATABASE_URL 时跳过 PostgreSQL 相关测试 |
+| `TEST_DATABASE_URL="$TEST_DB" pnpm test` | TEST_DB 指向临时专用 PostgreSQL 数据库，增加真实连接池竞争、重启和故障恢复验证。测试会建表，不可使用业务库 |
+| `pnpm verify:starter` | 在临时目录生成独立源码，使用本机已缓存的依赖离线安装、测试、演示、启动本地 HTTP 并核验请求。需要本机回环权限 |
+| `pnpm demo` | 两个通用示例，实际写入一次临时 SQLite 数据库 |
+
+详细结果见[第一阶段验收记录](docs/verification.md)。交付前检查 [部署、故障恢复与升级](docs/operations.md) 和 [选型与架构](docs/architecture.md)。内置模型协议测试使用真实 LangChain 客户端和模拟网络响应。供应商兼容、生产网络、权限体系与容器运行环境仍需按目标项目验收。
