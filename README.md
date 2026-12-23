@@ -2,9 +2,37 @@
 
 为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。可直接处理结构化提取，或在模型生成草稿后暂停，由有权限的人确认后再执行写操作。离线演示无需模型或企微账号。
 
-## 先跑起来
+我们的愿景是用 AI 改造各行各业的工作流。先沿用客户现有流程，帮一线员工在具体环节提效。积累足够的行业经验、验证工具成熟度后，再和客户评估是否值得重构。新项目可从[现有工作流提效与验收模板](docs/workflow-brief.md)和[架构提案](docs/delivery-architecture.md)开始。
 
-使用 Node.js 24.13 及以上的 24 系列和 pnpm 10.30.3。在本项目目录执行以下命令。
+## 快速进入一个行业
+
+使用 Node.js 24.13 及以上的 24 系列和 pnpm 10.30.3。先在本机体验三个只读助手，所有材料均为虚构样例。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm new --list
+pnpm assist freight
+pnpm assist manufacturing
+pnpm assist retail
+printf '提单号：DEMO-1024\nETA: 2027-01-16\n预计到港：2027-01-18\n' | pnpm assist freight --stdin
+```
+
+最后一条命令会列出两个不同的预计到港日期及原文行号。离线模式只识别每行一个「字段名或别名：值」。处理自然语言需要接入获准的模型。结果由员工核对，助手不会选定某个冲突值或修改订单。
+
+```sh
+pnpm new ../customer-a --template freight
+cd ../customer-a
+pnpm install --frozen-lockfile
+pnpm test
+pnpm eval
+pnpm demo:wecom
+```
+
+新行业可以复制一份[行业配置](profiles/manufacturing.json)，调整字段、别名和脱敏示例，再从底座目录运行 `pnpm new ../customer-b --profile ./profile.json`。每个项目只带一份行业配置。详见[五层架构与接入指南](docs/industry-starter.md)。[早期企微查单与截图试点](docs/openclaw-pilot.md)是独立实验。
+
+## 通用运行时与审批示例
+
+以下命令在本仓库根目录执行。不带行业选项的生成命令保留通用摘要与审批示例。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -75,7 +103,7 @@ try {
 | 持久化和观测 | `storage` 传入 SQLite 或 PostgreSQL，`onEvent` 默认仅收到状态、错误码、用量和耗时等元数据 |
 | 接入已有应用 | 通过 [SDK 入口](src/index.ts) 或 [HTTP 适配器](src/http.ts) 注入可信身份，密钥只留在服务端 |
 
-示例注册了两个 Agent，共享同一套底座。客户字段、行业规则、第三方接口和访问策略保留在各自的应用里。货代的海运与空运场景只在[设计说明](docs/architecture.md)列出了扩展需求。
+示例注册了两个 Agent，共享同一套底座。客户字段、行业规则、第三方接口和访问策略保留在各自的应用里。通用模板不预置行业逻辑。
 
 ## 试用 HTTP 服务
 
@@ -129,7 +157,7 @@ unset RUN_TOKEN REVIEW_TOKEN
 | `pnpm typecheck` | TypeScript 严格检查 |
 | `pnpm test` | 离线模型、模拟协议响应、审批、预算、HTTP、并发、SQLite 跨进程重启与写后崩溃。未设置 TEST_DATABASE_URL 时跳过 PostgreSQL 相关测试 |
 | `TEST_DATABASE_URL="$TEST_DB" pnpm test` | TEST_DB 指向临时专用 PostgreSQL 数据库，增加真实连接池竞争、重启和故障恢复验证。测试会建表，不可使用业务库 |
-| `pnpm verify:starter` | 在临时目录生成独立源码，使用本机已缓存的依赖离线安装、测试、演示、启动本地 HTTP 并核验请求。需要本机回环权限 |
+| `pnpm verify:starter` | 生成通用、货代、制造、零售四个独立工程，离线安装、测试、演示和 HTTP 回环，行业工程再做样本回放、MCP 发现与工具调用。需要依赖缓存和本机回环权限 |
 | `pnpm demo:wecom` | 不联网的企微文本、追问、私聊审核和去重演示 |
 | `pnpm verify:wecom` | 使用官方 SDK 与本机 WebSocket 模拟服务互发消息，需要回环权限和可选依赖 |
 | `pnpm demo` | 两个通用示例，实际写入一次临时 SQLite 数据库 |

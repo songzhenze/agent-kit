@@ -1,0 +1,10 @@
+{
+  "title": "制造 · 核对供应商单项采购确认单",
+  "version": "1",
+  "fields": [
+    { "name": "采购单号", "aliases": ["PO"], "example": "PO-2308" },
+    { "name": "料号", "aliases": ["物料编码", "Part No."], "example": "P-087" },
+    { "name": "数量", "aliases": ["QTY"], "example": "200 件" },
+    { "name": "交期", "aliases": ["交货日期"], "example": "2027-02-05" }
+  ]
+}

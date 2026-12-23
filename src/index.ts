@@ -1,4 +1,6 @@
 export { createRuntime, defineAgent } from './runtime.js';
+export { createTextAssistant } from './assistant.js';
+export { profileSchema, type Profile } from './profile.js';
 export { createChatModel, fakeModel } from './model.js';
 export { memoryStore, sqliteStore, postgresStore, type Storage } from './storage.js';
 export { KitError } from './types.js';

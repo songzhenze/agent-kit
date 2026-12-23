@@ -26,3 +26,29 @@
 | 官方 SDK | 构建后执行 [verify-wecom.mjs](../scripts/verify-wecom.mjs)，官方 SDK 1.0.7 连接本机模拟 WebSocket。群消息和批准事件各投递两遍，群里没有待审内容，模拟库只写一条 |
 | 独立交付 | [生成器验收脚本](../scripts/verify-starter.mjs)在临时目录通过文件与覆盖保护检查、离线安装、测试、原演示、企微离线演示和 HTTP 回环 |
 | 运行边界 | 机器人未配置时启动失败，离线演示无需密钥。真实账号推送权限、审批卡片在客户端的显示与点击、群机器人实际投递、线上模型及容器部署未验收。详见[企微接入清单](wecom.md) |
+
+## 行业只读助手与五层接入
+
+本机验证使用虚构材料，未导入真实订单和员工账号。本版不包含 Hermes。实现及应用范围见[行业接入指南](industry-starter.md)。
+
+| 项目 | 验证结果 |
+| --- | --- |
+| 主仓库 | Node 24.13.0、pnpm 10.30.3，类型检查通过。使用私有目录中的临时 PostgreSQL 17.12 和 SQLite 运行 `pnpm test`，67 项通过，无失败或跳过。企微官方 SDK 本机回环通过 |
+| 行业配置 | [行业测试](../tests/assistant.test.ts)验证自定义维修工单、非法配置、无权调用、原文行号、多值、模型错误及回放统计。真实 LangChain 客户端配合模拟模型响应 |
+| 独立项目 | `pnpm verify:starter` 验证通用、货代、制造和零售四个独立工程的生成、覆盖保护、离线安装、测试、演示、企微模拟、HTTP 认证与去重。三个行业工程另通过样本回放、MCP 初始化、工具发现、工具调用与非法参数测试 |
+| 开源组件 | OpenClaw 2026.12.18 的本地 Agent 通过 MCP 调用生成的货代助手。Activepieces 的 HTTP 节点 0.13.8 两次提交同一事件复用原任务。两条链路输出字段、值、状态和行号一致。使用 Node 24.24.0，OpenClaw 的模型端为本地脚本，Kit 使用离线提取 |
+| 浏览器 | Playwright Core 1.64.1 和无头 Chrome 在断网合成页面上读取指定字段，校验区域截图尺寸。订单错配、撤权和缺少页面元素均停止读取 |
+
+### 可选的组件复验
+
+使用独立的临时依赖目录，避免客户配置和模型密钥进入测试。先按[行业接入指南](industry-starter.md)生成并构建未修改的货代样例。下面的命令在底座目录执行，Node 须同时满足 OpenClaw 与 Kit 的要求。
+
+```sh
+pnpm build
+PROBE="$(mktemp -d)"
+npm install --prefix "$PROBE" --no-save --ignore-scripts openclaw@2026.12.18 @activepieces/piece-http@0.13.8 playwright-core@1.64.1
+node scripts/verify-platforms.mjs ../freight-assistant "$PROBE/node_modules/openclaw/openclaw.mjs" "$PROBE"
+node scripts/verify-browser.mjs "$PROBE"
+```
+
+[平台验证](../scripts/verify-platforms.mjs)使用独立 OpenClaw 配置和本地回环端口，不连接真实企微。[浏览器验证](../scripts/verify-browser.mjs)需要本机安装 Chrome。未验证真实模型准确率、真实消息送达、客户 ERP 权限、完整 Activepieces 平台、原生桌面控制及容器部署。上线前分别验收。

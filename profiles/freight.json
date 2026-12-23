@@ -1,0 +1,10 @@
+{
+  "title": "货代 · 核对承运人邮件中的到港信息",
+  "version": "1",
+  "fields": [
+    { "name": "提单号", "aliases": ["B/L", "BL No."], "example": "DEMO-1024" },
+    { "name": "目的港", "aliases": ["POD"], "example": "洛杉矶" },
+    { "name": "预计到港日期", "aliases": ["预计到港", "ETA"], "example": "2027-01-16" },
+    { "name": "实际到港日期", "aliases": ["实际到港", "ATA"], "example": "2027-01-17" }
+  ]
+}

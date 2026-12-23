@@ -2,7 +2,11 @@
 
 2026 年 12 月 22 日 · 方案 A 已确认并已实现
 
+本文记录现有 TypeScript 运行时的选型。新项目先看[五层架构与接入指南](industry-starter.md)和[跨行业工作流架构提案](delivery-architecture.md)。
+
 第二阶段增加了[可选企微渠道](wecom.md)。渠道负责可信账号映射、消息去重、会话和回复队列，任务与审批仍由原运行时管理。下方架构图和第一阶段验收范围保留初版设计。
+
+新项目选型先看[开源 Agent 平台调研与接入验证](agent-platform-research.md)。先判断现成产品能否独立交付，再决定是否需要下文的 TypeScript 运行时。
 
 本文件保留选型调研与边界。可运行实现、命令和验证证据见[项目说明](../README.md)和[运维手册](operations.md)。当前代码采用 LangGraph.js + LangChain.js，货代场景仅作为未来独立项目的扩展验证，不写入底座。
 

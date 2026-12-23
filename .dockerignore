@@ -6,5 +6,6 @@
 !src/*.ts
 !examples/
 !examples/*.ts
+!examples/profile.json
 !src/channels/
 !src/channels/*.ts

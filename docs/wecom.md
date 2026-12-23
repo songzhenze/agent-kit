@@ -2,6 +2,8 @@
 
 内置示例面向**企业内部智能机器人**，使用官方 [Node SDK](https://github.com/WecomTeam/aibot-node-sdk) 的 WebSocket 长连接。服务主动连接企微，不需要公网回调地址。单独的[群消息推送 Webhook](https://developer.work.weixin.qq.com/document/path/91770) 只发送通知。个人微信、微信客服和外部群不在本次实现范围。
 
+**行业模板仅支持名单内私聊和只读提取。** 如果项目包含 `examples/profile.json`，以下群、Webhook、审核人和 /draft 说明只适用于通用版。请保持 WECOM_GROUP_IDS、WECOM_REVIEW_USER、WECOM_WEBHOOK_KEY 为空。行业版的离线演示验证字段提取和写入口禁用。若由 OpenClaw 插件接收消息，请勿用相同 Bot ID 再启动 Kit 的企微入口。
+
 ## 无账号体验
 
 ```sh

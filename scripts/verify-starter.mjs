@@ -6,11 +6,12 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { loadProfile, templates } from './profiles.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const node = process.execPath;
 const prefix = resolve(dirname(node), '..');
-const name = 'sample-agent';
 const host = '127.0.0.1';
 const aborted = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => aborted.abort());
@@ -26,10 +27,10 @@ const env = {
   ...(existsSync(join(prefix, 'include/node/node.h')) && { npm_config_nodedir: prefix }),
 };
 
-function run(file, args, cwd, extra = {}) {
+function run(file, args, cwd, extra = {}, stdin = 'ignore') {
   aborted.signal.throwIfAborted();
   const child = spawn(file, args, {
-    cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    cwd, env: { ...env, ...extra }, stdio: [stdin, 'pipe', 'pipe'], windowsHide: true,
   });
   const running = () => child.exitCode === null && child.signalCode === null;
   let killTimer;
@@ -59,7 +60,7 @@ async function command(file, args, cwd, expected = 0) {
   assert.equal(await closed, expected);
 }
 
-async function inspect(target) {
+async function inspect(target, name, profile) {
   const read = (file) => readFile(join(target, file), 'utf8');
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.name, name);
@@ -67,6 +68,16 @@ async function inspect(target) {
   assert.ok((await read('README.md')).includes('(WECOM.md)'));
   assert.ok((await read('WECOM.md')).includes('WECOM_BOT_ID'));
   assert.ok(!pkg.scripts.new && !pkg.scripts['verify:starter'] && !pkg.scripts['verify:wecom']);
+  assert.equal(!!pkg.scripts.assist, !!profile);
+  if (profile) {
+    assert.deepEqual(JSON.parse(await read('examples/profile.json')), profile);
+    assert.ok((await read('README.md')).includes('(WORKFLOW.md)'));
+    assert.ok(!(await read('WORKFLOW.md')).includes('delivery-architecture.md'));
+    const { mcp } = JSON.parse(await read('openclaw.example.json'));
+    assert.deepEqual(Object.keys(mcp.servers), [name]);
+    assert.deepEqual(mcp.servers[name].toolFilter.include, ['review_text']);
+    assert.equal(JSON.parse(await read('activepieces.example.json')).body.data.agent, name);
+  }
   for (const version of Object.values({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.devDependencies }))
     assert.match(version, /^[~^]?\d+\.\d+\.\d+$/);
   assert.doesNotMatch(await read('pnpm-lock.yaml'), /\b(?:file|link|workspace|https?|git\+https):/);
@@ -85,7 +96,9 @@ async function inspect(target) {
       continue;
     }
     assert.ok(entry.isFile());
-    assert.match(file, /^(?:(?:src(?:\/channels)?|tests|examples)\/[\w.-]+\.ts|(?:README\.md|WECOM\.md|OPERATIONS\.md|package\.json|pnpm-lock\.yaml|tsconfig\.json|Dockerfile|\.env\.example|\.gitignore|\.dockerignore|LICENSE(?:\.md)?))$/);
+    const additions = ['examples/profile.json', 'tests/cases.json', 'WORKFLOW.md', 'openclaw.example.json', 'activepieces.example.json'];
+    if (!(profile && additions.includes(file)))
+      assert.match(file, /^(?:(?:src(?:\/channels)?|tests|examples)\/[\w.-]+\.ts|(?:README\.md|WECOM\.md|OPERATIONS\.md|package\.json|pnpm-lock\.yaml|tsconfig\.json|Dockerfile|\.env\.example|\.gitignore|\.dockerignore|LICENSE(?:\.md)?))$/);
     const text = await read(file);
     assert.ok(!text.includes(root) && !text.includes('@chugou/agent-kit'));
     assert.doesNotMatch(text, /-----BEGIN [^-]*PRIVATE KEY|\b(?:sk-|ghp_)[\w-]{20,}/);
@@ -93,7 +106,47 @@ async function inspect(target) {
   }
 }
 
-async function checkHTTP(target) {
+function expectedFields(profile) {
+  return { fields: profile.fields.map(({ name, example }, i) => ({
+    name, status: '待核对', candidates: [{ value: example, line: i + 1 }],
+  })) };
+}
+
+async function checkMCP(target, profile) {
+  const { child, closed, stop } = run(node, ['dist/examples/mcp.js'], target, { MODEL_MODE: 'live' }, 'pipe');
+  const responses = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  async function request(method, params) {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n');
+    const packet = JSON.parse((await responses.next()).value);
+    assert.equal(packet.id, id);
+    return packet;
+  }
+  try {
+    const init = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {},
+      clientInfo: { name: 'starter-check', version: '1.0.0' } });
+    assert.ok(init.result.capabilities.tools);
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const { tools } = (await request('tools/list', {})).result;
+    assert.deepEqual(tools.map(t => t.name), ['review_text']);
+    assert.equal(tools[0].annotations.readOnlyHint, true);
+    const text = profile.fields.map(f => f.name + '：' + f.example).join('\n');
+    const call = (args) => request('tools/call', { name: 'review_text', arguments: args });
+    const { result } = await call({ text });
+    assert.deepEqual(result.structuredContent, expectedFields(profile));
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+    for (const args of [{ text, actor: 'reviewer' }, { text: ' ' }, { text, path: 'other' }]) {
+      const denied = await call(args);
+      assert.ok(denied.error || denied.result?.isError);
+    }
+    child.stdin.end();
+    assert.equal(await closed, 0);
+  } finally { stop(); await closed; }
+}
+
+async function checkHTTP(target, name, profile) {
+  const payload = profile ? JSON.parse(await readFile(join(target, 'activepieces.example.json'), 'utf8')).body.data
+    : { agent: name, requestKey: 'verify-1', input: { text: '离线验收' } };
   const token = randomBytes(32).toString('hex');
   const review = randomBytes(32).toString('hex');
   const { child, closed, stop } = run(node, ['dist/examples/server.js'], target, {
@@ -116,7 +169,7 @@ async function checkHTTP(target) {
       const response = await fetch(url, {
         method: 'POST', redirect: 'error', signal: AbortSignal.any([aborted.signal, AbortSignal.timeout(5000)]),
         headers: { 'Content-Type': 'application/json', ...(bearer && { Authorization: 'Bearer ' + bearer }) },
-        body: JSON.stringify({ agent: name, requestKey: 'verify-1', input: { text: '离线验收' } }),
+        body: JSON.stringify(payload),
       });
       assert.equal(response.status, expected);
       const text = await response.text();
@@ -127,7 +180,7 @@ async function checkHTTP(target) {
     const { task } = await post(token, 200);
     assert.ok(task.id && !('fingerprint' in task));
     assert.equal(task.status, 'succeeded');
-    assert.deepEqual(task.result, { summary: '离线验收' });
+    assert.deepEqual(task.result, profile ? expectedFields(profile) : { summary: '离线验收' });
     assert.deepEqual((await post(token, 200)).task, task);
     assert.ok(!log.includes(token) && !log.includes(review));
   } finally {
@@ -139,31 +192,49 @@ async function checkHTTP(target) {
 }
 
 let phase = '创建临时目录';
-async function main() {
+async function verify(template) {
   const temporary = await mkdtemp(join(tmpdir(), 'agent-kit-verify-'));
+  const name = template ? template + '-assistant' : 'sample-agent';
   const target = join(temporary, name);
   try {
     const generate = ['scripts/new.mjs', target];
+    let profile;
+    if (template) {
+      profile = await loadProfile('--template', template);
+      generate.push('--template', template);
+    }
     phase = '生成独立项目并检查文件与依赖';
     await command(node, generate, root);
-    await inspect(target);
+    await inspect(target, name, profile);
     phase = '确认已有项目不会被覆盖';
     const readme = join(target, 'README.md');
     await writeFile(readme, 'keep-me');
     await command(node, generate, root, 1);
     assert.equal(await readFile(readme, 'utf8'), 'keep-me');
-    console.log('sample-agent 已独立生成，文件和依赖检查通过，重复生成未覆盖原文件。');
+    console.log(name, '已独立生成，文件和依赖检查通过，重复生成未覆盖原文件。');
     for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:wecom']]) {
       phase = 'pnpm ' + args.join(' ');
       await command('pnpm', args, target);
       console.log(phase + ' 通过。');
     }
     phase = '离线 HTTP 回环验收';
-    await checkHTTP(target);
+    await checkHTTP(target, name, profile);
     console.log('HTTP 401、200、重复事件复用原任务及服务正常退出均通过。');
+    if (profile) {
+      phase = '行业样本回放';
+      await command('pnpm', ['eval'], target);
+      console.log(phase + ' 通过。');
+      phase = 'MCP 协议、工具白名单和只读调用';
+      await checkMCP(target, profile);
+      console.log(phase + ' 通过。');
+    }
   } finally {
     await rm(temporary, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+async function main() {
+  for (const template of [undefined, ...templates]) await verify(template);
 }
 
 main().catch(() => {

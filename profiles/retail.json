@@ -1,0 +1,10 @@
+{
+  "title": "零售 · 核对售后工单材料",
+  "version": "1",
+  "fields": [
+    { "name": "订单号", "aliases": ["订单编号"], "example": "SHOP-042" },
+    { "name": "诉求", "aliases": ["申请类型"], "example": "申请换货" },
+    { "name": "原因", "aliases": ["售后原因"], "example": "收到商品外包装破损" },
+    { "name": "已交凭证", "aliases": ["附件"], "example": "包装照片两张" }
+  ]
+}
