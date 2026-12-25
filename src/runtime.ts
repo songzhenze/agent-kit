@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
+import { checkPlanning, generation, json, parse } from './generation.js';
+import { agentMemory, checkMemory } from './memory.js';
 import { prepare, resume } from './graph.js';
 import { bounded, gate, limits, metering, type Limits } from './limits.js';
 import { assertPrivateTracing } from './model.js';
 import { memoryStore, type Storage } from './storage.js';
-import { KitError, type Actor, type Code, type Definition, type Model, type Status, type Task } from './types.js';
+import { KitError, type Actor, type Code, type Definition, type MemoryScope, type Model, type Status, type Task } from './types.js';
 
 type Spec = Definition<unknown, unknown, unknown>;
 type Event = Pick<Task, 'project' | 'agent' | 'version' | 'id' | 'status' | 'usage' | 'metrics' | 'error' | 'updatedAt'>;
@@ -28,26 +29,11 @@ function principal(actor: Actor): Actor {
   return Object.freeze({ id: parsed.data.id, roles: Object.freeze(parsed.data.roles) });
 }
 
-function json(value: unknown, code: Code, maxBytes = 65_536): unknown {
-  try {
-    const text = JSON.stringify(value);
-    if (!text || Buffer.byteLength(text) > maxBytes) throw new KitError(code);
-    const copy: unknown = JSON.parse(text);
-    if (!isDeepStrictEqual(copy, value)) throw new KitError(code);
-    return copy;
-  } catch { throw new KitError(code); }
-}
-
 function fingerprint(value: unknown): string {
   const canonical = JSON.stringify(value, (_, v) =>
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v);
   return createHash('sha256').update(canonical).digest('hex');
-}
-
-function parse(schema: z.ZodType, value: unknown, code: Code, maxBytes?: number) {
-  try { return json(schema.parse(value), code, maxBytes); }
-  catch { throw new KitError(code); }
 }
 
 function failure(error: unknown): Code {
@@ -71,6 +57,18 @@ export function createRuntime(options: Options) {
   const key = (name: string, version: string) => JSON.stringify([name, version]);
   const current = new Map<string, Spec>();
 
+  function resolve(name: string, actor: Actor) {
+    const spec = current.get(name);
+    if (!spec) throw new KitError('NOT_FOUND');
+    if (spec.authorize(actor) !== true) throw new KitError('FORBIDDEN');
+    return spec;
+  }
+
+  const memory = agentMemory(project, ledger.memory, now, (name, who) => {
+    const actor = principal(who);
+    return { spec: resolve(name, actor), actor };
+  });
+
   function register<I, O, R = undefined>(spec: Definition<I, O, R>) {
     const { id: name, version, action, reader } = spec;
     if (![name, version, ...(action ? [action.name] : []), ...(reader ? [reader.name] : [])]
@@ -79,6 +77,8 @@ export function createRuntime(options: Options) {
         .some((fn) => typeof fn !== 'function'))) throw new KitError('INVALID_CONFIG');
     const entry: Spec = Object.freeze({
       ...spec, reader: reader && Object.freeze({ ...reader }), action: action && Object.freeze({ ...action }),
+      planning: spec.planning && checkPlanning(spec.planning, action?.name),
+      memory: spec.memory && checkMemory(spec.memory, ledger.memory),
     });
     agents.set(key(name, version), entry);
     current.set(name, entry);
@@ -121,15 +121,14 @@ export function createRuntime(options: Options) {
   }
 
   async function start(name: string, value: unknown,
-    opts: { actor: Actor; requestKey: string; signal?: AbortSignal }): Promise<Task> {
+    opts: MemoryScope & { requestKey: string; sessionId?: string; signal?: AbortSignal }): Promise<Task> {
     const actor = principal(opts.actor);
-    const registered = current.get(name);
-    if (!registered) throw new KitError('NOT_FOUND');
-    const spec = registered;
-    if (spec.authorize(actor) !== true) throw new KitError('FORBIDDEN');
+    const spec = resolve(name, actor);
+    const { memoryScope, sessionId } = opts;
+    const session = spec.memory && memory.open(spec, { actor, memoryScope }, sessionId);
     if (!id.safeParse(opts.requestKey).success) throw new KitError('INVALID_INPUT');
     const input = parse(spec.input, value, 'INVALID_INPUT', limit.maxInputBytes);
-    const hash = fingerprint(input);
+    const hash = fingerprint(session ? [input, memoryScope ?? '', sessionId ?? ''] : input);
     const runId = randomUUID();
     const createdAt = now();
     return enter(async () => {
@@ -147,59 +146,35 @@ export function createRuntime(options: Options) {
       const controller = new AbortController();
       active.set(task.id, controller);
       const external = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
+      const rounds: NonNullable<Task['rounds']> = [];
+      const snapshot = () => ({ ...meter.snapshot(), ...(spec.planning && { rounds }) });
       try {
         const result = await bounded(limit.timeoutMs, external, async (signal) => {
           assertPrivateTracing();
-          let source: unknown;
-          async function read() {
-            if (!spec.reader) return;
-            const reader = spec.reader;
-            for (let attempt = 0; ; attempt++) {
-              signal.throwIfAborted();
-              meter.charge('read');
-              try {
-                const raw = await reader.read(structuredClone(input), { actor, runId, project, signal });
-                source = parse(reader.output, raw, 'TOOL_ERROR', limit.maxInputBytes);
-                return;
-              } catch (error) {
-                if (!(error instanceof KitError && error.code === 'BUSY') || attempt >= limit.readRetries)
-                  throw new KitError('TOOL_ERROR');
-                await sleep(50 * 2 ** attempt, undefined, { signal });
-              }
-            }
-          }
-          async function generate() {
-            signal.throwIfAborted();
-            const payload = spec.reader ? { input, source } : input;
-            const safe = json(payload, 'BUDGET_EXCEEDED', limit.maxInputBytes);
-            const maxTokens = meter.outputLimit();
-            meter.charge('model');
-            const reply = await model.generate({
-              system: spec.system, input: safe, schema: spec.output,
-              signal, maxTokens,
-            });
-            signal.throwIfAborted();
-            meter.record(reply.usage);
-            const output = parse(spec.output, reply.value, 'INVALID_OUTPUT');
-            if (spec.validate && spec.validate(structuredClone(output), input, source) !== true)
-              throw new KitError('INVALID_OUTPUT');
-            return output;
-          }
-          if (spec.action) return prepare(saver, thread(task), { read, generate }, signal);
-          await read();
-          return generate();
+          const steps = generation({
+            spec, input, model, limit, meter, rounds, context: { actor, runId, project, signal },
+            memory: await session?.recall(),
+          });
+          signal.throwIfAborted();
+          const output = spec.action ? await prepare(saver, thread(task), steps, signal)
+            : await steps.read().then(steps.generate);
+          signal.throwIfAborted();
+          // Stage before the status CAS. History reads join the task and require succeeded.
+          await session?.summarize(runId, input, output);
+          signal.throwIfAborted();
+          return output;
         });
         if (spec.action) {
           meter.charge('review');
           meter.requireStep(); // Approving this proposal must still be possible.
-          return await transition(task, 'waiting', { result, expiresAt: now() + limit.approvalTtlMs, ...meter.snapshot() });
+          return await transition(task, 'waiting', { result, expiresAt: now() + limit.approvalTtlMs, ...snapshot() });
         }
-        return await transition(task, 'succeeded', { result, ...meter.snapshot() });
+        return await transition(task, 'succeeded', { result, ...snapshot() });
       } catch (error) {
         const code = failure(error);
         const stored = await ledger.get(project, task.id);
         if (stored?.status === 'cancelled') return stored;
-        return transition(task, code === 'CANCELLED' ? 'cancelled' : 'failed', { error: code, ...meter.snapshot() });
+        return transition(task, code === 'CANCELLED' ? 'cancelled' : 'failed', { error: code, ...snapshot() });
       } finally {
         active.delete(task.id);
       }
@@ -311,5 +286,6 @@ export function createRuntime(options: Options) {
     });
   }
 
-  return { register, start, get, decide, cancel, recover, reconcile, close };
+  const { remember, recall, forget, pruneMemory } = memory;
+  return { register, start, get, decide, cancel, recover, reconcile, remember, recall, forget, pruneMemory, close };
 }

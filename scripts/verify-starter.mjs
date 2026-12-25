@@ -64,7 +64,9 @@ async function inspect(target, name, profile) {
   const read = (file) => readFile(join(target, file), 'utf8');
   const pkg = JSON.parse(await read('package.json'));
   assert.equal(pkg.name, name);
-  assert.ok(pkg.scripts.wecom && pkg.scripts['demo:wecom']);
+  assert.ok(pkg.scripts.wecom && pkg.scripts['demo:wecom'] && pkg.scripts['demo:react']);
+  assert.ok((await read('README.md')).includes('pnpm demo:react'));
+  assert.ok((await read('OPERATIONS.md')).includes('agent_kit_memory'));
   assert.ok((await read('README.md')).includes('(WECOM.md)'));
   assert.ok((await read('WECOM.md')).includes('WECOM_BOT_ID'));
   assert.ok(!pkg.scripts.new && !pkg.scripts['verify:starter'] && !pkg.scripts['verify:wecom']);
@@ -212,7 +214,7 @@ async function verify(template) {
     await command(node, generate, root, 1);
     assert.equal(await readFile(readme, 'utf8'), 'keep-me');
     console.log(name, '已独立生成，文件和依赖检查通过，重复生成未覆盖原文件。');
-    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:wecom']]) {
+    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:react'], ['demo:wecom']]) {
       phase = 'pnpm ' + args.join(' ');
       await command('pnpm', args, target);
       console.log(phase + ' 通过。');

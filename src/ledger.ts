@@ -2,9 +2,11 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Pool } from 'pg';
+import { memoryRepository, memorySchema, type MemoryRepository } from './memory.js';
 import type { Task } from './types.js';
 
 export interface Ledger {
+  memory?: MemoryRepository;
   create(task: Task): Promise<Task>;
   get(project: string, id: string): Promise<Task | undefined>;
   replace(task: Task, expectedRevision: number): Promise<boolean>;
@@ -44,6 +46,7 @@ async function guarded<T>(operation: () => Promise<T>): Promise<T> {
 
 function ledger(query: Query, close: () => Promise<void>): Ledger {
   return {
+    memory: memoryRepository(query),
     create: (task) => guarded(async () => {
       const { project, id, requestKey, agent, version, createdAt, revision, updatedAt, status } = task;
       if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('LEDGER_ERROR');
@@ -102,7 +105,7 @@ export function sqliteLedger(path: string): Ledger {
     }
     const db = connection = new DatabaseSync(path, { timeout: 5000 });
     db.exec('PRAGMA secure_delete = ON;');
-    db.exec(schema);
+    db.exec(schema + memorySchema(false));
     return ledger(async (sql, values) => {
       // SQLite treats PostgreSQL's $1, $2, ... placeholders as named parameters.
       const bindings = Object.fromEntries(values.map((value, i) => [`$${i + 1}`, value]));
@@ -121,7 +124,7 @@ export async function postgresLedger(connectionString: string): Promise<Ledger> 
     // Idle client failures are handled by the pool. Do not log its raw error payload.
     pool.on('error', () => {});
     try {
-      await pool.query(schema);
+      await pool.query(schema + memorySchema(true));
       return ledger(async (sql, values) => (await pool.query<Row>(sql, values)).rows, () => pool.end());
     } catch {
       await pool.end();

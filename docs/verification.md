@@ -52,3 +52,15 @@ node scripts/verify-browser.mjs "$PROBE"
 ```
 
 [平台验证](../scripts/verify-platforms.mjs)使用独立 OpenClaw 配置和本地回环端口，不连接真实企微。[浏览器验证](../scripts/verify-browser.mjs)需要本机安装 Chrome。未验证真实模型准确率、真实消息送达、客户 ERP 权限、完整 Activepieces 平台、原生桌面控制及容器部署。上线前分别验收。
+
+## 自主规划与长期记忆
+
+2026-12-25，在 Node.js 24.13.0、pnpm 10.30.3 下通过 `pnpm typecheck`。使用 SQLite 和本机临时 PostgreSQL 17.12 执行 `pnpm test`，共 84 项通过，0 失败，0 跳过。未设置 TEST_DATABASE_URL 时跳过 5 项 PostgreSQL 测试。
+
+| 验收对象 | 结果 |
+| --- | --- |
+| [规划循环](../tests/planning.test.ts) | 根据观测选择第二个工具，检查授权、重复调用、轮数、重试、超时、取消、整轮上下文大小、累计费用和 token。真实 LangChain 客户端配合本地模拟响应验证 jsonSchema 和 functionCalling |
+| [偏好与摘要](../tests/memory.test.ts) | 项目、成员、Agent 版本和渠道隔离，按会话召回、裁剪、到期及清除。SQLite 与 PostgreSQL 分别关闭重开，拒绝的提案不参与召回，批准后只执行一次，审批恢复未重复查询或生成 |
+| [接入与交付](../scripts/verify-starter.mjs) | `pnpm verify:starter` 在通用、货代、制造和零售四个独立工程通过测试、`pnpm demo:react`、原有演示和 HTTP 回环。三个行业模板另通过样本回放与 MCP 检查。主仓库 `pnpm verify:wecom` 通过官方 SDK 本机回环 |
+
+会议室示例使用离线模型。未连接付费模型、真实企业微信或业务系统。实际规划质量、业务校验覆盖度、供应商费用和客户数据留存政策须在上线前另行验收。

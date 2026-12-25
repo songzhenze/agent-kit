@@ -24,6 +24,7 @@ async function create(path, ...args) {
   const save = (path, content) => writeFile(join(target, path), content, { flag: 'wx' });
   for (const file of [
     'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/model.ts', 'src/http.ts',
+    'src/generation.ts', 'src/memory.ts', 'examples/react.ts', 'tests/planning.test.ts', 'tests/memory.test.ts',
     'src/channels/types.ts', 'src/channels/text.ts', 'src/channels/store.ts', 'src/channels/router.ts',
     'src/channels/wecom.ts', 'src/channels/client.ts', 'examples/draft.ts', 'examples/bot.ts',
     'tests/channels.test.ts', 'tests/wecom.test.ts',

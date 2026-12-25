@@ -1,4 +1,5 @@
 export { createRuntime, defineAgent } from './runtime.js';
+export { defineTool } from './generation.js';
 export { createTextAssistant } from './assistant.js';
 export { profileSchema, type Profile } from './profile.js';
 export { createChatModel, fakeModel } from './model.js';

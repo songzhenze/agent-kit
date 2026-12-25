@@ -11,8 +11,10 @@ export type Delivery =
   | { kind: 'review'; user: string; card: string; snapshot: string; task: string; revision: number }
   | { kind: 'notice'; status: Task['status'] };
 
-export type Route = (request: { text: string; actor: Actor; session?: unknown }) => Awaitable<
-  ({ reply: string } | { agent: string; input: unknown }) & { session?: unknown }
+export type Route = (request: {
+  text: string; actor: Actor; session?: unknown; eventKey?: string; memoryScope?: string;
+}) => Awaitable<
+  ({ reply: string } | { agent: string; input: unknown; sessionId?: string }) & { session?: unknown }
 >;
 
 export type Ticket = {

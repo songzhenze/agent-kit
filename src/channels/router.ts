@@ -82,11 +82,14 @@ export function createChannelRouter(options: ChannelOptions) {
     if (event.kind === 'decision') return { pending: await decide(row.data, event, actor) };
     const { user, group, text } = event;
     const origin = { user, group };
-    const route = await options.route({ text, actor, session: await store.session(row, sessionTtlMs) });
+    const route = await options.route({ text, actor, session: await store.session(row, sessionTtlMs),
+      eventKey: row.key, memoryScope: row.thread });
     const session = JSON.stringify(route.session ?? null);
     if (!session || Buffer.byteLength(session) > 16_384) throw new KitError('INVALID_INPUT');
     if ('reply' in route) return { session, pending: [reply(origin, route.reply)] };
-    const task = await runtime.start(route.agent, route.input, { actor, requestKey: 'msg:' + row.key });
+    const task = await runtime.start(route.agent, route.input, {
+      actor, requestKey: 'msg:' + row.key, memoryScope: row.thread, sessionId: route.sessionId,
+    });
     row.data.task = task.id;
     if (task.status === 'waiting') return { session, pending: await review(row.data, task, origin) };
     const result = task.status === 'succeeded' ? JSON.stringify(task.result, null, 2) : status(task);

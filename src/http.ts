@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { z } from 'zod';
-import { KitError, type Actor, type Code, type Task } from './types.js';
+import { KitError, type Actor, type Code, type MemoryScope, type Task } from './types.js';
 
 export interface HttpRuntime {
-  start(agent: string, input: unknown, options: { actor: Actor; requestKey: string }): Promise<Task>;
+  start(agent: string, input: unknown, options: MemoryScope & { requestKey: string; sessionId?: string }): Promise<Task>;
   get(id: string, actor: Actor): Promise<Task>;
   decide(id: string, options: { actor: Actor; approve: boolean; revision: number }): Promise<Task>;
   cancel(id: string, actor: Actor): Promise<Task>;
@@ -17,7 +17,7 @@ const status: Record<Code, number> = {
 };
 const maxBytes = 64 * 1024;
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/);
-const start = z.strictObject({ agent: identifier, input: z.unknown(), requestKey: identifier });
+const start = z.strictObject({ agent: identifier, input: z.unknown(), requestKey: identifier, sessionId: identifier.optional() });
 const decision = z.strictObject({ approve: z.boolean(), revision: z.int().nonnegative() });
 const cancel = z.strictObject({});
 
@@ -51,8 +51,8 @@ async function route(runtime: HttpRuntime, req: IncomingMessage, actor: Actor): 
   if (method === 'POST' && url === '/tasks') {
     const parsed = start.safeParse(await body(req));
     if (!parsed.success) throw new KitError('INVALID_INPUT');
-    const { agent, input, requestKey } = parsed.data;
-    return runtime.start(agent, input, { actor, requestKey });
+    const { agent, input, ...options } = parsed.data;
+    return runtime.start(agent, input, { actor, ...options });
   }
   const [, id, action] = /^\/tasks\/([^/]+)(?:\/(decision|cancel))?$/.exec(url ?? '') ?? [];
   if (!id || !identifier.safeParse(id).success) throw new KitError('NOT_FOUND');

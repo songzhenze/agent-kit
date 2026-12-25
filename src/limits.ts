@@ -62,17 +62,21 @@ export function metering(limit: Limits, prior?: Task['metrics']) {
   const rate = limit.cost && prices(limit.cost);
   let { steps, reads, calls } = prior ?? { steps: 0, reads: 0, calls: 0 };
   let usage: Usage | undefined;
-  function requireStep() {
-    if (steps >= limit.maxSteps) throw new KitError('BUDGET_EXCEEDED');
+  let spent = 0n;
+  function requireStep(count = 1) {
+    if (steps + count > limit.maxSteps) throw new KitError('BUDGET_EXCEEDED');
   }
   return {
     requireStep,
+    remainingSteps: () => limit.maxSteps - steps,
     // The provider reports input tokens only after generation. Recheck both charges in record().
     outputLimit() {
-      const tokens = Math.min(limit.maxOutputTokens, limit.maxTotalTokens ?? Infinity);
+      const remaining = (limit.maxTotalTokens ?? Infinity) - (usage?.inputTokens ?? 0) - (usage?.outputTokens ?? 0);
+      const tokens = Math.min(limit.maxOutputTokens, remaining);
+      if (tokens < 1) throw new KitError('BUDGET_EXCEEDED');
       if (!rate?.output) return tokens;
-      const affordable = rate.cap / rate.output;
-      if (!affordable) throw new KitError('BUDGET_EXCEEDED');
+      const affordable = (rate.cap - spent) / rate.output;
+      if (affordable < 1n) throw new KitError('BUDGET_EXCEEDED');
       return Math.min(tokens, Number(affordable));
     },
     charge(kind: 'read' | 'model' | 'write' | 'review') {
@@ -87,17 +91,23 @@ export function metering(limit: Limits, prior?: Task['metrics']) {
         const { inputTokens, outputTokens } = value;
         if (![inputTokens, outputTokens].every((n) => Number.isSafeInteger(n) && n >= 0))
           throw new KitError('INVALID_OUTPUT');
-        usage = { inputTokens, outputTokens };
+        usage = {
+          inputTokens: (usage?.inputTokens ?? 0) + inputTokens,
+          outputTokens: (usage?.outputTokens ?? 0) + outputTokens,
+        };
+        if (!Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens))
+          throw new KitError('INVALID_OUTPUT');
         if (rate) {
-          const cost = rate.input * BigInt(inputTokens) + rate.output * BigInt(outputTokens);
-          const estimate = Number(String(cost) + 'e' + String(-rate.scale));
-          if (!Number.isFinite(estimate) || (cost > 0n && estimate === 0)) throw new KitError('BUDGET_EXCEEDED');
+          spent = rate.input * BigInt(usage.inputTokens) + rate.output * BigInt(usage.outputTokens);
+          const estimate = Number(String(spent) + 'e' + String(-rate.scale));
+          if (!Number.isFinite(estimate) || (spent > 0n && estimate === 0)) throw new KitError('BUDGET_EXCEEDED');
           usage.estimatedCost = estimate;
-          if (cost > rate.cap) throw new KitError('BUDGET_EXCEEDED');
+          if (spent > rate.cap) throw new KitError('BUDGET_EXCEEDED');
         }
+        if (outputTokens > limit.maxOutputTokens ||
+            (limit.maxTotalTokens && usage.inputTokens + usage.outputTokens > limit.maxTotalTokens))
+          throw new KitError('BUDGET_EXCEEDED');
       }
-      if (usage && ((limit.maxTotalTokens && usage.inputTokens + usage.outputTokens > limit.maxTotalTokens)
-          || usage.outputTokens > limit.maxOutputTokens)) throw new KitError('BUDGET_EXCEEDED');
     },
     snapshot() {
       const elapsedMs = (prior?.elapsedMs ?? 0) + Math.round(performance.now() - started);

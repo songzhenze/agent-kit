@@ -52,6 +52,8 @@ export type Task = {
   error?: Code;
   usage?: Usage;
   metrics?: { steps: number; calls: number; reads: number; elapsedMs: number };
+  // Only registered tool names and counts. Plans, arguments and observations stay in memory.
+  rounds?: { planSize: number; tool?: string }[];
 };
 
 export interface Actor {
@@ -84,6 +86,32 @@ export interface Reader<I, R> {
   read(input: I, context: RunContext): Promise<unknown>;
 }
 
+export interface ReadTool<I = unknown, R = unknown> extends Reader<I, R> {
+  description: string;
+  input: ZodType<I>;
+  authorize(actor: Actor, input: I): boolean;
+}
+
+export interface Planning {
+  tools: readonly ReadTool[];
+  maxRounds?: number;
+}
+
+export type Observation = { tool: string; input: unknown; output: unknown };
+
+export interface AgentMemory<I, O> {
+  keys?: readonly string[];
+  ttlMs?: number;
+  maxBytes?: number;
+  maxTurns?: number;
+  sessionTtlMs?: number;
+  // Return only a short, safe summary for the current session.
+  summarize?(input: I, output: O): string | undefined;
+}
+
+export type MemoryScope = { actor: Actor; memoryScope?: string };
+export type MemoryContext = { facts: { key: string; value: string }[]; history: string[] };
+
 export interface Definition<I, O, R = undefined> {
   id: string;
   version: string;
@@ -92,6 +120,8 @@ export interface Definition<I, O, R = undefined> {
   system: string;
   authorize(actor: Actor): boolean;
   reader?: Reader<I, R>;
-  validate?(output: O, input: I, source: R): boolean;
+  planning?: Planning;
+  memory?: AgentMemory<I, O>;
+  validate?(output: O, input: I, source: R, observations: readonly Observation[]): boolean;
   action?: Action<O>;
 }

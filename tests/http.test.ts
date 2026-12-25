@@ -92,6 +92,15 @@ test('四个端点只透传服务端身份、业务输入和明确的审批选�
   ]);
 });
 
+test('只接受合法会话编号，身份与渠道隔离范围不能从请求体指定', async () => {
+  const { server, calls } = fixture();
+  for (const invalid of [{ sessionId: '' }, { sessionId: ' ' }, { sessionId: 1 }, { memoryScope: 'group' },
+    { memory: { facts: [] } }, { planning: { tools: [] } }])
+    assert.equal((await request(server, 'POST /tasks', { ...start, ...invalid })).status, 400);
+  assert.equal((await request(server, 'POST /tasks', { ...start, sessionId: 'chat.1' })).status, 200);
+  assert.deepEqual(calls, [['start', start.agent, start.input, { actor, requestKey: start.requestKey, sessionId: 'chat.1' }]]);
+});
+
 test('拒绝无效、缺失或重复的 Bearer 认证，以及跨域和未声明路由', async () => {
   const { server, calls } = fixture();
   for (const options of [

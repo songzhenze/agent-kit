@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && node --test --test-concurrency=1 dist/tests/*.test.js",
     "demo": "pnpm run build && node dist/examples/demo.js",
+    "demo:react": "pnpm run build && node dist/examples/react.js",
     "assist": "pnpm run build && node scripts/assist.mjs",
     "demo:wecom": "pnpm run build && node dist/examples/wecom.js --demo",
     "wecom": "node --env-file-if-exists=.env dist/examples/wecom.js",
