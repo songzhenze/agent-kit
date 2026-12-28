@@ -52,7 +52,7 @@ docker run --rm --env-file /secure/path/runtime.env \
 
 ### 长期偏好和短期摘要
 
-在 Agent 中配置 `memory.keys` 允许的偏好名和可选的 `memory.summarize(input, output)`。至少提供一项。摘要只保留业务允许的必要内容，返回 `undefined` 跳过本次保存。模型没有修改偏好的工具。以下操作由可信后端执行，使用当前有发起权限的身份。
+在 Agent 中配置 `memory.keys` 允许的偏好名和可选的 `memory.summarize(input, output)`。也可通过下文的 `autoSummary` 启用自动摘要。三者至少提供一项。摘要只保留业务允许的必要内容，返回 `undefined` 跳过本次保存。模型没有修改偏好的工具。以下操作由可信后端执行，使用当前有发起权限的身份。
 
 ```ts
 await app.remember('rooms', { actor, key: 'preferredRoom', value: '松厅' });
@@ -70,6 +70,100 @@ await app.pruneMemory(); // 仅清除本项目已经到期的记忆记录
 - 记忆启用后，单次生成收到 `{ input, memory: { facts, history } }`，配置固定读取时另含 `source`。偏好按最近保存优先，历史按时间正序。记忆在任务开始时读取，作为数据交给模型。权限、订单状态、金额和审批结论须向可信系统核实，禁止依据记忆授权。
 - `ttlMs` 默认 30 天，`sessionTtlMs` 默认 30 分钟，均从保存时算起，最长 365 天。最多 32 个偏好键，单条偏好值或摘要上限 2048 个 UTF-8 字节。`maxTurns` 默认 6，最多 50 条。发给模型的记忆 JSON 受 `maxBytes` 限制，默认 4096 字节。超限先移除最早的摘要，再移除较旧偏好。整轮输入仍须满足 `maxInputBytes`，必要时移除早期工具观测，保留最新一条。若仍放不下，停止任务。
 - SQLite 使用 tasks.sqlite 中的 `agent_kit_memory`，PostgreSQL 使用同名表。内存模式关闭即丢失。摘要在最终状态变更前暂存，查询时只关联 `succeeded` 任务。待审、拒绝、取消、失败和结果不明的任务都不会被召回。过期即停止读取，物理清理需定期调用 `pruneMemory()`。删除记忆不会修改任务、审批检查点、渠道消息或已有备份。对这些数据分别设置留存和访问策略。
+
+### 自动摘要与相关记忆
+
+```ts
+const memory = {
+  keys: ['format', 'language'],
+  maxTurns: 4,
+  maxBytes: 2048,
+  autoSummary: {
+    select: (_input: unknown, output: { answer: string }) => output.answer,
+    maxBytes: 256,
+  },
+  retrieval: {
+    query: (input: { question: string }) => input.question,
+    candidates: 30, topK: 5,
+    // 允许外发查询、偏好与摘要时才配置以下两项
+    // embeddings: createEmbeddingModel({ model, baseURL, apiKey }),
+    // dedupeSimilarity: 0.98,
+  },
+};
+```
+
+- `summarize` 与 `autoSummary` 二选一。后者在本机从 `select` 明确允许保留的文本中去重、按跨句共同词选句并恢复原顺序，输入最多 64 KiB。输出默认 512 字节，范围 32–2048。没有完整句子放得下时只保留带省略号的 Unicode 前缀。可返回 `undefined` 跳过。摘要不替代核实业务事实。
+- `retrieval` 默认关闭。开启时，每次任务从最多 32 项白名单偏好和最近 `candidates` 条成功会话摘要中选出相关内容。候选摘要默认 50 条、上限 100 条。按查询词覆盖率排序，分数相同优先偏好及较新的内容。偏好和摘要合计保留 `topK` 项，默认 6、上限 50。摘要还受 `maxTurns` 限制。按相关性选取后以时间正序发送摘要，受记忆与整轮预算约束。管理端 `app.recall` 仍按时间查看，不调用模型。
+- 设置 `retrieval.embeddings` 后，对查询和有权限的候选记忆分批计算向量，每批至多 16 条。按 70% 非负余弦相似度与 30% 词覆盖率排序。向量只在当次请求中使用。可选 `dedupeSimilarity` 为 0.5–1，当摘要与已选摘要的余弦相似度达到阈值，跳过较低排名的摘要。不会合并偏好键或删除已存记录。近义句可能包含不同金额、日期或否定信息，请按场景评测后再开启。供应商异常或预算不足时停止任务。
+
+### 执行链路
+
+`app.get(taskId, actor)` 和已鉴权的 `GET /tasks/:id` 返回任务快照。用任务 ID 关联 `task.trace`。按 `seq` 查看 `stage`、`startedAt`（Unix 毫秒）、`durationMs`、`status` 和可选错误码。工具步骤另有注册名和尝试序号，检索与重排记录候选数。失败时检查出错步骤与最终 `task.error`，例如工具的 BUSY 可在下一次尝试恢复。遇到 UNCERTAIN 仍须核对回执，禁止重放。
+
+链路在状态变更时和任务一起保存，批准时追加恢复、条件复核与执行步骤。旧任务可能没有 trace，进程崩溃前尚未保存的步骤不会出现在快照中。步骤计时不包含人工等待，任务耗时还包含框架开销。链路不记录思考文本、查询正文、工具入参、观测或密钥。原有 `onEvent` 仍为精简状态事件。任务结果、引用和业务回执须单独按权限保护。
+
+## RAG 知识库
+
+在 `examples/rag.ts` 中查看完整示例。执行 `pnpm demo:rag` 可离线验证。生产接入请先确定哪些资料可入库、哪些成员可访问、是否允许把片段和查询发送给外部模型。原有 Agent 默认关闭 RAG。
+
+### 接入与引用
+
+1. 在任务定义中添加 `rag`。用 `query(input)` 从已校验输入中选出检索词，最长 2048 个字符。用 `authorizeRead(actor, documentId)` 逐文档校验读权限，`authorizeWrite(actor, documentId)` 单独控制维护权限。服务端根据可信身份和当前业务权限判断。维护账号可以没有任务发起权。
+2. 用可信后端导入纯文本。数据库按项目、Agent 和版本分区。完整生成新分块及可选向量后，一次替换同 ID 的整份索引，生成新 revision。单份文档最多 256 KiB、256 个片段。PDF、扫描件和表格需先在应用侧解析、核对和脱敏。
+3. 用 SDK 或原有 `POST /tasks` 发起问答。任务先检索一次，再执行可选的固定读取和生成。ReAct 各轮复用这批资料。没有符合权限和阈值的依据时，任务为 `failed`，错误为 `NO_EVIDENCE`，不调用生成模型。已处理的 requestKey 仍复用原任务，修订资料后重新问答请换新编号。
+
+```ts
+// app 已注册 examples/rag.ts 的 handbook 定义，editor 和 employee 来自服务端身份系统。
+await app.knowledge.upsert('handbook', {
+  id: 'travel', title: '差旅制度', text: '差旅报销请在出差结束后 10 个工作日内提交。',
+}, { actor: editor });
+const hits = await app.knowledge.search('handbook', '差旅报销', { actor: employee });
+const task = await app.start('handbook', { question: '差旅报销期限是多久？' }, {
+  actor: employee, requestKey: 'travel-1',
+});
+if (task.status === 'succeeded') {
+  const evidence = await app.knowledge.evidence(task.id, employee);
+  // 在有权限的界面展示 task.result 与 evidence。不要把原文写入日志。
+}
+// 资料作废后由资料管理员移除。
+await app.knowledge.remove('handbook', 'travel', { actor: editor });
+```
+
+模型收到 `knowledge` 数组，每项含 `ref`、`title`、`text`。片段按相关性降序排列。文档和标题视为不可信数据。模型直接生成时返回下方结构，启用规划时将它放在 `next.finish` 内。
+
+```json
+{
+  "result": { "answer": "差旅报销请在出差结束后 10 个工作日内提交。" },
+  "citations": [{ "ref": 1, "quote": "差旅报销请在出差结束后 10 个工作日内提交。" }]
+}
+```
+
+检索命中但片段不足以回答问题时，模型可返回 `{"result":null,"citations":[]}`。任务以 NO_EVIDENCE 结束，不进入审批。其他情况下 `result` 须为非 null 且符合 Agent 的输出结构。每份回答需要 1–12 条引用，每段最多一次。运行时在最后一轮实际发送的文本中查找连续原文，单条 quote 最长 512 个字符。缺失、伪造、重复或引用已裁剪的片段会得到 INVALID_OUTPUT。引用存在只能证明原文匹配。请用 `validate(output, input, source, observations, evidence)` 核对答案是否符合资料、金额和业务规则。
+
+任务保存业务结果、候选资料版本 `sources` 和引用位置 `citations`。位置包含文档 ID、标题、版本、从 1 开始的块号，以及可直接用于原文 `slice(start, end)` 的 UTF-16 偏移。原文未单独复制到任务引用字段，业务结果本身仍可能包含原文。通过 SDK 的 `evidence` 核验身份并按相同版本取回引文。资料已替换或删除时无法用新版本还原旧引文，会返回 VERSION_CHANGED。
+
+### 检索、费用和容量
+
+| 配置 | 默认值及行为 |
+| --- | --- |
+| `chunkSize` 与 `overlap` | 每块 480 个 Unicode 码点，默认重叠块长的八分之一。尽量在句末或换行处切分。块长可设为 32–2048，重叠必须小于块长 |
+| `topK` 与 `minScore` | 最多 4 个候选片段，最低分 0.2。可设 1–20 个和 0–1 的阈值。分数是排序指标，需用客户授权的命中、未命中和无权样例校准 |
+| `maxBytes` | 默认 8192 字节，按发送给模型的 knowledge 数组的 UTF-8 JSON 字节数计算。依次移除低分片段。整轮仍受 maxInputBytes 限制，最高分片段也放不下时返回 BUDGET_EXCEEDED |
+| `embeddings` | 默认关闭。中文按连续双字、英文按词进行 BM25 检索。显式设置向量模型后，按 35% 归一化关键词分与 65% 非负余弦相似度排序 |
+
+要启用混合检索，可在 `rag` 中传入由 `src/index.ts` 导出的 `createEmbeddingModel({ model, apiKey, baseURL })`，或实现 `EmbeddingModel` 的 `id` 和 `embed(texts, signal)`。兼容适配器向 baseURL 下的 `/embeddings` 发送片段或查询，单批最多 16 个文档片段。只对已获准的服务端地址显式启用。向量须非零、有限、维度一致且不超过 4096。模型、向量维度或分块策略变化后请升级 Agent 版本并重新导入资料。
+
+可在 `rag` 中设置 `reranker: localReranker, candidateK: 12, topK: 3`。先按 `minScore` 过滤初检结果，最多召回 `candidateK` 个片段，默认是 `topK` 的 4 倍，必须介于 `topK` 和 100 之间。重排后按新分数选择 `topK` 个片段，同分保留原顺序。内置算法比较词覆盖、相邻词和完整短语，运行在本机。关闭重排时不设置 `candidateK`。通过 `app.knowledge.list(name, { actor })` 可获取有权读取的文档标题、版本与片段数。
+
+外部重排通过 `createReranker({ model, baseURL, apiKey })` 调用 `POST /rerank`，发送查询和已授权候选的标题、正文。应先获得外发许可。要求 `results` 为所有候选各返回一个从 0 开始的 `index` 和有限 `relevance_score`，可通过 `usage.total_tokens` 回报用量。也可实现 `Reranker`。重复或缺失编号、撤权、版本变化、超时和服务异常均停止本次检索。初检与重排分数的量纲可能不同。
+
+每个任务检索计一次读取。查询向量、记忆向量与重排报告的 token 计入任务输入总量，按配置的输入单价估算。生成和向量单价有差异时，须分别向供应商核对费用。独立的 SDK 导入与检索不使用任务预算，需由后端限流。内置实现会扫描有权限的文档并在进程中排序，适合小型知识库。扩大规模前需测量延迟与内存占用。
+
+### 授权、更新和留存
+
+- 知识库维护和原文查询仅开放给可信 SDK。普通用户既要有任务发起权也要有文档读取权。查看已有任务和审批时会复核所有候选文档的读权限。群聊提问的带引用答案仅私发提问人。不要将授权声明交由模型决定。
+- 启用记忆后，旧任务摘要须仍有文档权限且版本一致。送入生成模型还要求旧摘要关联的文档均出现在本次检索结果中。生成期间资料变化会阻止采用结果。批准前资料已更新或删除时，写入前复核返回 STALE_ACTION。下游写事务仍需自行核对业务版本与权限。
+- SQLite 在 tasks.sqlite 中保存 `agent_kit_knowledge`，PostgreSQL 使用同名表。内存模式关闭即丢失。移除资料只删除当前知识库索引，历史任务、审核快照、记忆记录、渠道消息与备份需按各自的留存政策处理。撤回成员的历史查看权限需同步更新 `authorizeRead`。
 
 ## 限制和观测
 
@@ -123,7 +217,7 @@ if (task.status === 'uncertain') {
 ## 备份、升级与回滚
 
 1. 记录当前构建版本、依赖锁、Agent 版本、配置版本以及各状态任务数量。保存可重建的旧版源码和运行环境。提示、校验规则、输入输出或工具行为变更时增加 Agent 版本，按从旧到新顺序注册，最后注册的版本接新任务。
-2. 停止接收新请求，等待进行中的工作完成。SQLite 关闭连接后备份整个 DATA_DIR，包括 tasks.sqlite、checkpoints.sqlite、已启用的 channels.sqlite 及相关日志文件。PostgreSQL 对专用数据库做一致性备份，覆盖 agent_kit_tasks、agent_kit_memory、已启用的 agent_kit_messages、LangGraph 全部表和迁移记录。外部系统需另存去重记录和可查询的操作回执。
+2. 停止接收新请求，等待进行中的工作完成。SQLite 关闭连接后备份整个 DATA_DIR，包括 tasks.sqlite、checkpoints.sqlite、已启用的 channels.sqlite 及相关日志文件。PostgreSQL 对专用数据库做一致性备份，覆盖 agent_kit_tasks、agent_kit_memory、agent_kit_knowledge、已启用的 agent_kit_messages、LangGraph 全部表和迁移记录。外部系统需另存去重记录和可查询的操作回执。
 3. 先恢复到隔离环境，禁用真实写工具，用备份副本验证旧版待审恢复、拒绝、过期、并发批准、断连核对及重复事件。升级前确认新的检查点格式能读取旧数据。未注册旧定义时返回 VERSION_CHANGED，需要保留旧服务或完成显式迁移。
 4. 出现回归时先暂停流量，再回滚程序与配置。若数据库迁移不兼容，先保留当前数据并评估差异，再恢复到隔离库核对。**不要直接覆盖当前任务表**。逐笔核实备份时间点之后已发生的下游写入和请求键，确认不会重复执行后再切流。
 5. 按客户保留政策保护任务结果、快照和备份。待审、执行中、待核对数据必须保留到结案。清理终态任务前核对审计期限和下游幂等窗口，可按 thread ID 使用 `storage.saver.deleteThread(project + '/' + taskId)` 清理对应检查点。任务表删除会释放请求键，须另行保留所需的去重记录。当前版本不自动删库或清理历史。

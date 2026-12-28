@@ -24,6 +24,8 @@ pnpm demo:wecom
 
 运行 `pnpm demo:react` 可独立体验[多轮查询、长期偏好和会话摘要](examples/react.ts)。演示使用临时 SQLite。行业提取任务默认关闭规划和记忆，避免把上一笔材料带入当前核对。
 
+运行 `pnpm demo:rag` 可独立体验[知识库问答](examples/rag.ts)。行业提取任务继续只核对当前材料，需要查阅手册时可单独注册问答 Agent。文档权限与引用校验见[运维手册](OPERATIONS.md#rag-知识库)。
+
 - HTTP 使用 `examples/server.ts`。复制 .env.example 为 .env，按[运维手册](OPERATIONS.md)配置两个不同的 32–128 位随机令牌。运行 `pnpm build && pnpm start`，向 `POST /tasks` 发送 JSON，使用 `Authorization: Bearer <RUN_TOKEN>`。请求体形如 `{"agent":"starter-agent","requestKey":"demo-1","input":{"text":"字段名：值"}}`，替换为配置中的字段。每次新请求换编号，重试沿用原编号。只有 task.status 为 succeeded 才查看 task.result.fields，数据仍需核实。
 - 企微使用[企微手册](WECOM.md)中的内部智能机器人私聊配置。此模板禁用群、审核人、通知 Webhook 和 /draft，对应环境变量保持空白。演示不会联网，`pnpm wecom` 会实际连接并回复。请勿发送未获授权的材料。
 - HTTP 和企微默认使用本地标签匹配。只有显式设置 MODEL_MODE=live、MODEL_BASE_URL、MODEL_NAME 和 MODEL_API_KEY 才使用外部模型处理文本。先确认数据授权和模型兼容性。示例认证不能直接用于生产。任务结果和企微消息会落库，须设访问控制、留存和清除办法。

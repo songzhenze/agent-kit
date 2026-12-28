@@ -218,3 +218,76 @@ test('渠道内同成员的私聊、不同群和 /reset 后的短期上下文隔
   const privateData = { facts: [fact], history: [] };
   assert.deepEqual(inputs, [privateData, empty, empty, { ...privateData, history: ['first'] }, privateData]);
 });
+
+test('自动摘要只保留选定材料，去重、限制 UTF-8 字节，跨窗口召回相关旧摘要', async t => {
+  const requests: MemoryContext[] = [];
+  const app = createRuntime({ project: 'one', model: fakeModel(({ input }) => {
+    const data = input as { input: { text: string }; memory: MemoryContext };
+    requests.push(data.memory);
+    return { text: data.input.text.replace('private-', '') };
+  }) });
+  t.after(app.close);
+  const autoSummary = { select: (_input: unknown, out: { text: string }) => out.text, maxBytes: 32 };
+  assert.throws(() => app.register({ ...spec, memory: { ...spec.memory, autoSummary } }), { code: 'INVALID_CONFIG' });
+  app.register({ ...spec, memory: {
+    autoSummary, maxTurns: 1, retrieval: { query: (i: { text: string }) => i.text, topK: 1, candidates: 4 },
+  } });
+  const run = (text: string) => app.start(spec.id, { text }, { ...opts, requestKey: randomUUID() });
+  await run('private-周五开会。周五开会。');
+  await run('private-' + '🧳'.repeat(80));
+  const [last] = (await app.recall(spec.id, opts)).history;
+  assert.ok(last?.isWellFormed() && last.endsWith('…') && Buffer.byteLength(last) <= 32);
+  await run('private-周五开会安排');
+  assert.deepEqual(requests.at(-1)?.history, ['周五开会。']);
+  assert.doesNotMatch(JSON.stringify(requests), /private-/);
+});
+
+test('可选向量按语义召回跨会话偏好，隔离其他用户并计量，预算不足时不生成', async t => {
+  for (const maxTotalTokens of [100, 6]) {
+    const requests: MemoryContext[] = [];
+    const app = createRuntime({ project: 'one', limits: { maxTotalTokens },
+      model: { name: 'test', async generate({ input }) {
+        requests.push((input as { memory: MemoryContext }).memory);
+        return { value: { text: 'ok' }, usage: { inputTokens: 5, outputTokens: 1 } };
+      } } });
+    t.after(app.close);
+    app.register({ ...spec, memory: { keys: ['format', 'language'], retrieval: {
+      query: i => i.text, topK: 1, embeddings: { id: 'local', async embed(texts) {
+        assert.deepEqual(texts, ['语种', 'format 简短', 'language English']);
+        return { vectors: [[1, 0], [0, 1], [1, 0]], inputTokens: 6 };
+      } },
+    } } });
+    await app.remember(spec.id, { actor: other, ...fact });
+    await app.remember(spec.id, { actor, key: 'language', value: 'English' });
+    await app.remember(spec.id, { actor, key: 'format', value: '简短' });
+    const task = await app.start(spec.id, { text: '语种' }, { ...opts, requestKey: 'test' });
+    if (maxTotalTokens === 6) {
+      assert.equal(task.error, 'BUDGET_EXCEEDED');
+      assert.equal(requests.length, 0);
+    } else {
+      assert.deepEqual(task.usage, { inputTokens: 11, outputTokens: 1 });
+      assert.deepEqual(requests[0]?.facts, [{ key: 'language', value: 'English' }]);
+    }
+  }
+});
+
+test('显式语义去重只压缩发送窗口，保留原有历史记录', async t => {
+  const requests: MemoryContext[] = [];
+  const app = createRuntime({ project: 'one', model: fakeModel(({ input }) => {
+    const data = input as { input: { text: string }; memory: MemoryContext };
+    requests.push(data.memory);
+    return data.input;
+  }) });
+  t.after(app.close);
+  app.register({ ...spec, memory: { ...spec.memory, sessionTtlMs: 60000, maxTurns: 3,
+    retrieval: { query: i => i.text, dedupeSimilarity: 0.98,
+      embeddings: { id: 'local', async embed(texts) {
+        return { vectors: texts.map(t => /会议/.test(t) ? [1, 0] : [0, 1]), inputTokens: 2 };
+      } },
+    },
+  } });
+  for (const text of ['会议安排', '乘坐铁路', '坐火车', '出行方式'])
+    await app.start(spec.id, { text }, { ...opts, requestKey: randomUUID() });
+  assert.deepEqual(requests.at(-1)?.history, ['会议安排', '坐火车']);
+  assert.deepEqual((await app.recall(spec.id, opts)).history, ['乘坐铁路', '坐火车', '出行方式']);
+});

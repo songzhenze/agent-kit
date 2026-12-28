@@ -53,7 +53,7 @@ export function createChannelRouter(options: ChannelOptions) {
     const visible = await runtime.get(task.id, who);
     if (visible.status !== 'waiting') return [reply(origin, status(visible))];
     const card = randomUUID().replaceAll('-', '');
-    const snapshot = JSON.stringify(task.result, null, 2);
+    const snapshot = display(task);
     entry.ticket = { card, task: task.id, revision: task.revision, reviewer, reviewerId: who.id, origin, owner: entry.actorId };
     return [reply(origin, status(task)), { kind: 'review', user: reviewer, card, snapshot,
       task: task.id, revision: task.revision }, ...notices(task)];
@@ -77,6 +77,10 @@ export function createChannelRouter(options: ChannelOptions) {
   }
 
   type Row = NonNullable<Awaited<ReturnType<ChannelStore['claim']>>>;
+  function display(task: Task) {
+    return JSON.stringify(task.citations ? { result: task.result, citations: task.citations } : task.result, null, 2);
+  }
+
   async function prepare(row: Row, actor: Actor) {
     const { event } = row.data;
     if (event.kind === 'decision') return { pending: await decide(row.data, event, actor) };
@@ -92,7 +96,10 @@ export function createChannelRouter(options: ChannelOptions) {
     });
     row.data.task = task.id;
     if (task.status === 'waiting') return { session, pending: await review(row.data, task, origin) };
-    const result = task.status === 'succeeded' ? JSON.stringify(task.result, null, 2) : status(task);
+    if (task.error === 'NO_EVIDENCE') return { session, pending: [reply(origin, '没有找到可引用的资料，请补充关键词。')] };
+    const result = task.status === 'succeeded' ? display(task) : status(task);
+    // The requester's document permissions do not authorize every group member.
+    if (group && task.citations) return { session, pending: [reply({ user }, result), ...notices(task)] };
     return { session, pending: [reply(origin, result), ...notices(task)] };
   }
 

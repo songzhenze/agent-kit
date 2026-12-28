@@ -220,3 +220,21 @@ test('LangChain 使用真实结构化请求完成工具选择与结束，网络�
     assert.match(bodies[1]!, /private-code-1-alice/);
   }
 });
+
+test('Trace 按顺序记录工具重试并定位错误，隔离原文和工具返回值', async t => {
+  let calls = 0;
+  const { app } = fixture(t, fakeModel(() => find));
+  app.register({ ...spec, planning: { tools: [{ ...lookup, async read() {
+    if (!calls++) throw new KitError('BUSY');
+    return { code: 'private-response' };
+  } }] } });
+  const task = await app.start(spec.id, input, opts);
+  const trace = (await app.get(task.id, actor)).trace!;
+  assert.equal(task.error, 'INVALID_OUTPUT');
+  assert.deepEqual(trace.map(s => s.stage), ['model', 'plan', 'tool', 'tool', 'model', 'plan']);
+  assert.deepEqual(trace.filter(s => s.tool).map(s => [s.tool, s.attempt, s.error]),
+    [['lookup', 1, 'BUSY'], ['lookup', 2, undefined]]);
+  assert.equal(trace.at(-1)?.error, 'INVALID_OUTPUT');
+  assert.ok(trace.every((s, i) => s.seq === i + 1 && s.durationMs >= 0 && s.startedAt > 0));
+  assert.doesNotMatch(JSON.stringify(trace), /private|alice/);
+});

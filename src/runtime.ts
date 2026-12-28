@@ -2,12 +2,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { checkPlanning, generation, json, parse } from './generation.js';
+import { checkRag, knowledgeBase } from './knowledge.js';
 import { agentMemory, checkMemory } from './memory.js';
 import { prepare, resume } from './graph.js';
 import { bounded, gate, limits, metering, type Limits } from './limits.js';
+import { tracer, type Tracer } from './trace.js';
 import { assertPrivateTracing } from './model.js';
 import { memoryStore, type Storage } from './storage.js';
-import { KitError, type Actor, type Code, type Definition, type MemoryScope, type Model, type Status, type Task } from './types.js';
+import {
+  KitError, type Actor, type Citation, type Code, type Definition, type DocumentVersion, type MemoryScope,
+  type Model, type Status, type Task,
+} from './types.js';
 
 type Spec = Definition<unknown, unknown, unknown>;
 type Event = Pick<Task, 'project' | 'agent' | 'version' | 'id' | 'status' | 'usage' | 'metrics' | 'error' | 'updatedAt'>;
@@ -52,7 +57,7 @@ export function createRuntime(options: Options) {
   const enter = gate(limit);
   const { ledger, saver, close } = options.storage ?? memoryStore();
   const agents = new Map<string, Spec>();
-  const active = new Map<string, AbortController>();
+  const active = new Map<string, { controller: AbortController; trace: Tracer }>();
   const thread = (task: Task) => project + '/' + task.id;
   const key = (name: string, version: string) => JSON.stringify([name, version]);
   const current = new Map<string, Spec>();
@@ -64,10 +69,16 @@ export function createRuntime(options: Options) {
     return spec;
   }
 
+  const library = knowledgeBase(project, ledger.knowledge, limit, (name, who) => {
+    const actor = principal(who);
+    const spec = current.get(name);
+    if (!spec) throw new KitError('NOT_FOUND');
+    return { actor, spec };
+  });
   const memory = agentMemory(project, ledger.memory, now, (name, who) => {
     const actor = principal(who);
     return { spec: resolve(name, actor), actor };
-  });
+  }, spec => library.open(spec).versions());
 
   function register<I, O, R = undefined>(spec: Definition<I, O, R>) {
     const { id: name, version, action, reader } = spec;
@@ -79,6 +90,7 @@ export function createRuntime(options: Options) {
       ...spec, reader: reader && Object.freeze({ ...reader }), action: action && Object.freeze({ ...action }),
       planning: spec.planning && checkPlanning(spec.planning, action?.name),
       memory: spec.memory && checkMemory(spec.memory, ledger.memory),
+      rag: spec.rag === undefined ? undefined : checkRag(spec.rag, ledger.knowledge),
     });
     agents.set(key(name, version), entry);
     current.set(name, entry);
@@ -107,6 +119,7 @@ export function createRuntime(options: Options) {
 
   function visible(task: Task, actor: Actor) {
     const spec = definition(task);
+    if (task.sources?.some(item => spec.rag?.authorizeRead(actor, item.documentId) !== true)) return false;
     return (task.owner === actor.id && spec.authorize(actor) === true) || spec.action?.authorize(actor) === true;
   }
 
@@ -118,6 +131,13 @@ export function createRuntime(options: Options) {
     if (task.status === 'waiting' && now() >= task.expiresAt!)
       return transition(task, 'expired', { error: 'EXPIRED' });
     return task;
+  }
+
+  async function evidence(taskId: string, actor: Actor) {
+    const who = principal(actor);
+    const task = await get(taskId, who);
+    if (!task.citations?.length) return [];
+    return library.open(definition(task)).evidence(task.citations, who);
   }
 
   async function start(name: string, value: unknown,
@@ -144,32 +164,54 @@ export function createRuntime(options: Options) {
       emit(task);
       const meter = metering(limit);
       const controller = new AbortController();
-      active.set(task.id, controller);
+      const trace = tracer();
+      active.set(task.id, { controller, trace });
       const external = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
       const rounds: NonNullable<Task['rounds']> = [];
-      const snapshot = () => ({ ...meter.snapshot(), ...(spec.planning && { rounds }) });
+      const sources: DocumentVersion[] = [];
+      const citations: Citation[] = [];
+      const provenance = spec.rag ? { sources, citations } : {};
+      const snapshot = () => ({ ...meter.snapshot(), trace: trace.snapshot(), ...(spec.planning && { rounds }) });
       try {
         const result = await bounded(limit.timeoutMs, external, async (signal) => {
           assertPrivateTracing();
+          let passages;
+          if (spec.rag) {
+            meter.requireStep(2 + Number(!!spec.reader) + (spec.action ? 2 : 0));
+            meter.charge('read');
+            const query = spec.rag.query(structuredClone(input));
+            passages = await library.open(spec).search(query, actor, signal, meter, trace);
+            for (const { documentId, revision } of passages)
+              if (!sources.some(s => s.documentId === documentId)) sources.push({ documentId, revision });
+          }
           const steps = generation({
-            spec, input, model, limit, meter, rounds, context: { actor, runId, project, signal },
-            memory: await session?.recall(),
+            spec, input, model, limit, meter, trace, rounds, context: { actor, runId, project, signal },
+            passages, references: citations,
+            // History cannot introduce evidence from documents outside this retrieval.
+            memory: session && await trace.run({ stage: 'recall' }, signal,
+              () => session.recall(sources, { input, signal, meter })),
           });
           signal.throwIfAborted();
           const output = spec.action ? await prepare(saver, thread(task), steps, signal)
             : await steps.read().then(steps.generate);
           signal.throwIfAborted();
+          if (spec.rag) await trace.run({ stage: 'sources' }, signal, async () => {
+            if (!await library.open(spec).current(sources)) throw new KitError('VERSION_CHANGED');
+            if (spec.authorize(actor) !== true ||
+                sources.some(s => spec.rag!.authorizeRead(actor, s.documentId) !== true)) throw new KitError('FORBIDDEN');
+          });
           // Stage before the status CAS. History reads join the task and require succeeded.
-          await session?.summarize(runId, input, output);
+          if (session && sessionId && (spec.memory?.summarize || spec.memory?.autoSummary))
+            await trace.run({ stage: 'summarize' }, signal, () => session.summarize(runId, input, output));
           signal.throwIfAborted();
           return output;
         });
         if (spec.action) {
           meter.charge('review');
           meter.requireStep(); // Approving this proposal must still be possible.
-          return await transition(task, 'waiting', { result, expiresAt: now() + limit.approvalTtlMs, ...snapshot() });
+          return await transition(task, 'waiting', { result, expiresAt: now() + limit.approvalTtlMs, ...provenance, ...snapshot() });
         }
-        return await transition(task, 'succeeded', { result, ...snapshot() });
+        return await transition(task, 'succeeded', { result, ...provenance, ...snapshot() });
       } catch (error) {
         const code = failure(error);
         const stored = await ledger.get(project, task.id);
@@ -195,27 +237,29 @@ export function createRuntime(options: Options) {
     return enter(async () => {
       assertPrivateTracing();
       const meter = metering(limit, pending.metrics);
+      const trace = tracer(pending.trace);
+      const snapshot = () => ({ ...meter.snapshot(), trace: trace.snapshot() });
       const claimed = await transition(pending, 'resuming', { reviewer: actor.id, approved: approve, decidedAt: now() });
       try {
         if (approve) meter.charge('write'); // Re-check the budget after an upgrade.
-        await bounded(limit.timeoutMs, opts.signal, async (signal) => {
+        await bounded(limit.timeoutMs, opts.signal, (signal) => trace.run({ stage: 'resume' }, signal, async () => {
           const payload = await resume(saver, thread(claimed), approve, signal);
           if (!isDeepStrictEqual(payload, claimed.result)) throw new KitError('STALE_ACTION');
           if (!approve) return;
           const parsed = parse(spec.output, payload, 'STALE_ACTION');
           if (!isDeepStrictEqual(payload, parsed)) throw new KitError('STALE_ACTION');
           if (action.authorize(actor) !== true) throw new KitError('FORBIDDEN');
-        });
+        }));
       } catch (error) {
-        return transition(claimed, 'failed', { error: failure(error), ...meter.snapshot() });
+        return transition(claimed, 'failed', { error: failure(error), ...snapshot() });
       }
-      if (!approve) return transition(claimed, 'rejected', meter.snapshot());
-      if (now() >= pending.expiresAt!) return transition(claimed, 'expired', { error: 'EXPIRED' });
-      if (opts.signal?.aborted) return transition(claimed, 'cancelled', { error: 'CANCELLED' });
+      if (!approve) return transition(claimed, 'rejected', snapshot());
+      if (now() >= pending.expiresAt!) return transition(claimed, 'expired', { error: 'EXPIRED', ...snapshot() });
+      if (opts.signal?.aborted) return transition(claimed, 'cancelled', { error: 'CANCELLED', ...snapshot() });
 
       // Claim before touching a downstream system. Never automatically replay a write,
       // even if the database or worker dies before the receipt has been persisted.
-      const executing = await transition(claimed, 'executing', meter.snapshot());
+      const executing = await transition(claimed, 'executing', snapshot());
       // Check the live record only after the claim is durable. The connector must
       // enforce the same precondition atomically in the downstream transaction.
       let attempted = false;
@@ -224,29 +268,38 @@ export function createRuntime(options: Options) {
           const verify = () => {
             signal.throwIfAborted();
             if (now() >= pending.expiresAt!) throw new KitError('EXPIRED');
-            if (action.authorize(actor) !== true) throw new KitError('FORBIDDEN');
+            if (action.authorize(actor) !== true ||
+                executing.sources?.some(item => spec.rag?.authorizeRead(actor, item.documentId) !== true))
+              throw new KitError('FORBIDDEN');
           };
-          verify();
-          const context = { project, actor, runId: taskId, signal };
-          if (await action.current(structuredClone(executing.result), context) !== true)
-            throw new KitError('STALE_ACTION');
-          verify(); // A slow read can outlive the approval or timeout.
-          attempted = true;
-          return action.execute(structuredClone(executing.result), {
-            project, actor, runId: taskId, idempotencyKey: thread(executing), signal,
+          await trace.run({ stage: 'precondition', tool: action.name }, signal, async () => {
+            verify();
+            const context = { project, actor, runId: taskId, signal };
+            if (await action.current(structuredClone(executing.result), context) !== true)
+              throw new KitError('STALE_ACTION');
+            if (executing.sources && !await library.open(spec).current(executing.sources))
+              throw new KitError('STALE_ACTION');
+          });
+          return trace.run({ stage: 'execute', tool: action.name }, signal, async () => {
+            verify(); // A slow read can outlive the approval or timeout.
+            attempted = true;
+            const value = await action.execute(structuredClone(executing.result), {
+              project, actor, runId: taskId, idempotencyKey: thread(executing), signal,
+            });
+            if (value == null) throw new KitError('UNCERTAIN');
+            return json(value, 'INVALID_OUTPUT');
           });
         });
-        if (receipt == null) throw new KitError('UNCERTAIN');
         return await transition(executing, 'succeeded', {
-          receipt: json(receipt, 'INVALID_OUTPUT'), ...meter.snapshot(),
+          receipt, ...snapshot(),
         });
       } catch (error) {
         if (!attempted) {
           const code = failure(error);
           const status = code === 'EXPIRED' ? 'expired' : code === 'CANCELLED' ? 'cancelled' : 'failed';
-          return transition(executing, status, { error: code, ...meter.snapshot() });
+          return transition(executing, status, { error: code, ...snapshot() });
         }
-        return transition(executing, 'uncertain', { error: 'UNCERTAIN', ...meter.snapshot() });
+        return transition(executing, 'uncertain', { error: 'UNCERTAIN', ...snapshot() });
       }
     });
   }
@@ -254,8 +307,11 @@ export function createRuntime(options: Options) {
   async function cancel(taskId: string, actor: Actor) {
     const task = await get(taskId, actor);
     if (!['running', 'waiting'].includes(task.status)) throw new KitError('CONFLICT');
-    const cancelled = await transition(task, 'cancelled', { error: 'CANCELLED' });
-    active.get(taskId)?.abort();
+    const running = active.get(taskId);
+    const cancelled = await transition(task, 'cancelled', {
+      error: 'CANCELLED', ...(running && { trace: running.trace.cancel() }),
+    });
+    running?.controller.abort();
     return cancelled;
   }
 
@@ -287,5 +343,6 @@ export function createRuntime(options: Options) {
   }
 
   const { remember, recall, forget, pruneMemory } = memory;
-  return { register, start, get, decide, cancel, recover, reconcile, remember, recall, forget, pruneMemory, close };
+  return { register, start, get, decide, cancel, recover, reconcile, remember, recall, forget, pruneMemory,
+    knowledge: { ...library.knowledge, evidence }, close };
 }

@@ -1,7 +1,7 @@
 import { HumanMessage, SystemMessage, isAIMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
 import { z } from 'zod';
-import { KitError, type Model, type ModelRequest, type ModelReply } from './types.js';
+import { KitError, type EmbeddingModel, type Reranker, type Model, type ModelRequest, type ModelReply } from './types.js';
 
 type Options = {
   model: string;
@@ -39,7 +39,7 @@ function endpoint(value: string): string {
   return url.href.replace(/\/+$/, '');
 }
 
-export function createChatModel(options: Options): Model {
+function connection(options: Options) {
   if (!options || typeof options !== 'object') throw new KitError('INVALID_CONFIG');
   const { model, apiKey, method = 'jsonSchema', fetch: send = globalThis.fetch } = options;
   if (
@@ -51,6 +51,43 @@ export function createChatModel(options: Options): Model {
   ) throw new KitError('INVALID_CONFIG');
   // An explicit default also prevents an ambient OPENAI_BASE_URL from receiving this key.
   const baseURL = endpoint(options.baseURL === undefined ? 'https://api.openai.com/v1' : options.baseURL);
+  return { model: model.trim(), apiKey: apiKey.trim(), baseURL, method, send };
+}
+
+export function createEmbeddingModel(options: Omit<Options, 'method'>): EmbeddingModel {
+  const { model, apiKey, baseURL, send } = connection(options);
+  const response = z.object({
+    data: z.array(z.object({ index: z.int().nonnegative(), embedding: z.array(z.number()).min(1).max(4096) })),
+    usage: z.object({ prompt_tokens: z.int().nonnegative() }).optional(),
+  });
+  async function embed(texts: string[], signal: AbortSignal) {
+    assertPrivateTracing();
+    signal.throwIfAborted();
+    let status: number | undefined;
+    try {
+      const reply = await send(baseURL + '/embeddings', {
+        method: 'POST', redirect: 'error', signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify({ model, input: texts, encoding_format: 'float' }),
+      });
+      status = reply.status;
+      if (!reply.ok) throw new KitError('MODEL_ERROR');
+      const { data, usage } = response.parse(await reply.json());
+      data.sort((a, b) => a.index - b.index);
+      if (texts.length !== data.length || data.some((entry, i) => entry.index !== i))
+        throw new KitError('INVALID_OUTPUT');
+      return { vectors: data.map(item => item.embedding), inputTokens: usage?.prompt_tokens };
+    } catch {
+      signal.throwIfAborted();
+      if (status && [429, 502, 503, 504].includes(status)) throw new KitError('MODEL_BUSY');
+      throw new KitError(status && status >= 200 && status < 300 ? 'INVALID_OUTPUT' : 'MODEL_ERROR');
+    }
+  }
+  return Object.freeze({ id: JSON.stringify([baseURL, model]), embed });
+}
+
+export function createChatModel(options: Options): Model {
+  const { model, apiKey, baseURL, method, send } = connection(options);
 
   async function generate({ system, input, schema, maxTokens, signal }: ModelRequest): Promise<ModelReply> {
     assertPrivateTracing();
@@ -127,4 +164,35 @@ export function fakeModel(answer: (request: ModelRequest) => unknown | Promise<u
     }
   }
   return Object.freeze({ name: 'fake', generate });
+}
+
+// Compatible with providers returning results[].{index,relevance_score}.
+export function createReranker(options: Omit<Options, 'method'>): Reranker {
+  const { model, apiKey, baseURL, send } = connection(options);
+  const schema = z.object({
+    results: z.array(z.object({ index: z.int().nonnegative(), relevance_score: z.number() })),
+    usage: z.object({ total_tokens: z.int().nonnegative() }).optional(),
+  });
+  async function rerank(query: string, documents: readonly string[], signal: AbortSignal) {
+    assertPrivateTracing();
+    signal.throwIfAborted();
+    let status: number | undefined;
+    try {
+      const response = await send(baseURL + '/rerank', {
+        method: 'POST', redirect: 'error', signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify({ model, query, documents, top_n: documents.length }),
+      });
+      status = response.status;
+      if (!response.ok) throw new KitError('MODEL_ERROR');
+      const { results, usage } = schema.parse(await response.json());
+      return { results: results.map(r => ({ index: r.index, score: r.relevance_score })),
+        inputTokens: usage?.total_tokens };
+    } catch {
+      signal.throwIfAborted();
+      if (status && [429, 502, 503, 504].includes(status)) throw new KitError('MODEL_BUSY');
+      throw new KitError(status && status >= 200 && status < 300 ? 'INVALID_OUTPUT' : 'MODEL_ERROR');
+    }
+  }
+  return Object.freeze({ rerank });
 }

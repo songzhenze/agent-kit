@@ -26,6 +26,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 运行 `pnpm demo:react` 可体验[自主规划与长期记忆](examples/react.ts)。示例使用离线模型和临时 SQLite，演示首选会议室被占用后改查备选。按需在业务 Agent 上启用 `planning` 和 `memory`，默认摘要任务保持单次生成。
 
+运行 `pnpm demo:rag` 可体验[带原文引用的知识库问答](examples/rag.ts)。按[运维手册](../docs/operations.md#rag-知识库)配置文档权限、分块、检索和可选的向量模型。
+
 ## 企业微信机器人
 
 运行 `pnpm demo:wecom` 可离线验证摘要、补充内容和审批。接入内部智能机器人时参阅[企微配置与验收](WECOM.md)，按需运行 `pnpm build && pnpm wecom`。启用审核后写入本地示例草稿库，上线前替换为客户自己的业务逻辑。

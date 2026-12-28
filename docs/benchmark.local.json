@@ -1,0 +1,360 @@
+{
+  "suite": "kit-v1",
+  "mode": "live",
+  "at": "2026-12-28T07:14:00.647Z",
+  "results": [
+    {
+      "name": "qwen2.5-0.5b",
+      "rows": [
+        {
+          "group": "extract",
+          "id": "extract-1",
+          "metered": 1,
+          "elapsedMs": 111,
+          "correct": true,
+          "usage": {
+            "inputTokens": 62,
+            "outputTokens": 10
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-2",
+          "metered": 1,
+          "elapsedMs": 72,
+          "correct": true,
+          "usage": {
+            "inputTokens": 60,
+            "outputTokens": 8
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-3",
+          "metered": 1,
+          "elapsedMs": 123,
+          "correct": false,
+          "usage": {
+            "inputTokens": 64,
+            "outputTokens": 15
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-4",
+          "metered": 1,
+          "elapsedMs": 137,
+          "correct": false,
+          "usage": {
+            "inputTokens": 58,
+            "outputTokens": 16
+          },
+          "calls": 1
+        },
+        {
+          "group": "tool",
+          "id": "tool-5",
+          "metered": 1,
+          "elapsedMs": 165,
+          "correct": false,
+          "error": "INVALID_OUTPUT",
+          "usage": {
+            "inputTokens": 232,
+            "outputTokens": 16
+          },
+          "calls": 1
+        },
+        {
+          "group": "tool",
+          "id": "tool-6",
+          "metered": 1,
+          "elapsedMs": 102,
+          "correct": false,
+          "error": "INVALID_OUTPUT",
+          "usage": {
+            "inputTokens": 232,
+            "outputTokens": 16
+          },
+          "calls": 1
+        },
+        {
+          "group": "tool",
+          "id": "tool-7",
+          "metered": 1,
+          "elapsedMs": 93,
+          "correct": false,
+          "usage": {
+            "inputTokens": 236,
+            "outputTokens": 14
+          },
+          "calls": 1
+        },
+        {
+          "group": "tool",
+          "id": "tool-8",
+          "metered": 1,
+          "elapsedMs": 102,
+          "correct": false,
+          "error": "INVALID_OUTPUT",
+          "usage": {
+            "inputTokens": 234,
+            "outputTokens": 16
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-9",
+          "metered": 1,
+          "elapsedMs": 360,
+          "correct": false,
+          "usage": {
+            "inputTokens": 219,
+            "outputTokens": 53
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-10",
+          "metered": 1,
+          "elapsedMs": 181,
+          "correct": true,
+          "usage": {
+            "inputTokens": 192,
+            "outputTokens": 30
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-11",
+          "metered": 1,
+          "elapsedMs": 316,
+          "correct": false,
+          "usage": {
+            "inputTokens": 218,
+            "outputTokens": 53
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-12",
+          "metered": 1,
+          "elapsedMs": 195,
+          "correct": true,
+          "usage": {
+            "inputTokens": 195,
+            "outputTokens": 32
+          },
+          "calls": 1
+        }
+      ],
+      "ranks": [
+        {
+          "mode": "BM25",
+          "count": 4,
+          "hit1": 1,
+          "hit3": 1,
+          "mrr": 1
+        },
+        {
+          "mode": "BM25 + Rerank",
+          "count": 4,
+          "hit1": 1,
+          "hit3": 1,
+          "mrr": 1
+        }
+      ],
+      "total": 12,
+      "matched": 4,
+      "failed": 3,
+      "accuracy": 0.3333333333333333,
+      "p50": 123,
+      "p95": 360,
+      "complete": true,
+      "inputTokens": 2002,
+      "outputTokens": 279,
+      "cost": null
+    },
+    {
+      "name": "qwen2.5-1.5b",
+      "rows": [
+        {
+          "group": "extract",
+          "id": "extract-1",
+          "metered": 1,
+          "elapsedMs": 266,
+          "correct": true,
+          "usage": {
+            "inputTokens": 62,
+            "outputTokens": 17
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-2",
+          "metered": 1,
+          "elapsedMs": 243,
+          "correct": true,
+          "usage": {
+            "inputTokens": 60,
+            "outputTokens": 15
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-3",
+          "metered": 1,
+          "elapsedMs": 304,
+          "correct": true,
+          "usage": {
+            "inputTokens": 64,
+            "outputTokens": 19
+          },
+          "calls": 1
+        },
+        {
+          "group": "extract",
+          "id": "extract-4",
+          "metered": 1,
+          "elapsedMs": 204,
+          "correct": true,
+          "usage": {
+            "inputTokens": 58,
+            "outputTokens": 13
+          },
+          "calls": 1
+        },
+        {
+          "group": "tool",
+          "id": "tool-5",
+          "metered": 2,
+          "elapsedMs": 676,
+          "correct": false,
+          "usage": {
+            "inputTokens": 480,
+            "outputTokens": 34
+          },
+          "calls": 2
+        },
+        {
+          "group": "tool",
+          "id": "tool-6",
+          "metered": 2,
+          "elapsedMs": 442,
+          "correct": true,
+          "usage": {
+            "inputTokens": 479,
+            "outputTokens": 30
+          },
+          "calls": 2
+        },
+        {
+          "group": "tool",
+          "id": "tool-7",
+          "metered": 2,
+          "elapsedMs": 498,
+          "correct": false,
+          "usage": {
+            "inputTokens": 488,
+            "outputTokens": 35
+          },
+          "calls": 2
+        },
+        {
+          "group": "tool",
+          "id": "tool-8",
+          "metered": 2,
+          "elapsedMs": 447,
+          "correct": true,
+          "usage": {
+            "inputTokens": 483,
+            "outputTokens": 30
+          },
+          "calls": 2
+        },
+        {
+          "group": "rag",
+          "id": "rag-9",
+          "metered": 1,
+          "elapsedMs": 780,
+          "correct": false,
+          "usage": {
+            "inputTokens": 219,
+            "outputTokens": 51
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-10",
+          "metered": 1,
+          "elapsedMs": 374,
+          "correct": true,
+          "usage": {
+            "inputTokens": 192,
+            "outputTokens": 30
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-11",
+          "metered": 1,
+          "elapsedMs": 647,
+          "correct": false,
+          "usage": {
+            "inputTokens": 218,
+            "outputTokens": 51
+          },
+          "calls": 1
+        },
+        {
+          "group": "rag",
+          "id": "rag-12",
+          "metered": 1,
+          "elapsedMs": 402,
+          "correct": true,
+          "usage": {
+            "inputTokens": 195,
+            "outputTokens": 32
+          },
+          "calls": 1
+        }
+      ],
+      "ranks": [
+        {
+          "mode": "BM25",
+          "count": 4,
+          "hit1": 1,
+          "hit3": 1,
+          "mrr": 1
+        },
+        {
+          "mode": "BM25 + Rerank",
+          "count": 4,
+          "hit1": 1,
+          "hit3": 1,
+          "mrr": 1
+        }
+      ],
+      "total": 12,
+      "matched": 8,
+      "failed": 0,
+      "accuracy": 0.6666666666666666,
+      "p50": 402,
+      "p95": 780,
+      "complete": true,
+      "inputTokens": 2998,
+      "outputTokens": 357,
+      "cost": null
+    }
+  ]
+}

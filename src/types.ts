@@ -4,7 +4,7 @@ export type Code =
   | 'INVALID_CONFIG' | 'INVALID_INPUT' | 'INVALID_OUTPUT' | 'NOT_FOUND' | 'FORBIDDEN'
   | 'CONFLICT' | 'VERSION_CHANGED' | 'EXPIRED' | 'CANCELLED' | 'TIMEOUT' | 'BUSY'
   | 'BUDGET_EXCEEDED' | 'MODEL_BUSY' | 'MODEL_ERROR' | 'TOOL_ERROR' | 'STALE_ACTION'
-  | 'UNCERTAIN' | 'NOT_APPLIED' | 'INTERNAL_ERROR';
+  | 'UNCERTAIN' | 'NOT_APPLIED' | 'NO_EVIDENCE' | 'INTERNAL_ERROR';
 
 export class KitError extends Error {
   constructor(readonly code: Code) {
@@ -28,7 +28,21 @@ export interface Model { readonly name: string; generate(request: ModelRequest):
 export type Status = 'running' | 'waiting' | 'resuming' | 'executing' | 'succeeded' |
   'rejected' | 'expired' | 'cancelled' | 'uncertain' | 'failed';
 
+export type TraceSpan = {
+  seq: number;
+  stage: 'retrieve' | 'rerank' | 'recall' | 'model' | 'plan' | 'tool' | 'validate' | 'sources' | 'summarize' |
+    'resume' | 'precondition' | 'execute';
+  startedAt: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+  tool?: string;
+  attempt?: number;
+  count?: number;
+  error?: Code;
+};
+
 export type Task = {
+  trace?: TraceSpan[];
   id: string;
   project: string;
   agent: string;
@@ -54,6 +68,9 @@ export type Task = {
   metrics?: { steps: number; calls: number; reads: number; elapsedMs: number };
   // Only registered tool names and counts. Plans, arguments and observations stay in memory.
   rounds?: { planSize: number; tool?: string }[];
+  // All documents supplied to the model govern subsequent access, even if not quoted.
+  sources?: DocumentVersion[];
+  citations?: Citation[];
 };
 
 export interface Actor {
@@ -105,12 +122,48 @@ export interface AgentMemory<I, O> {
   maxBytes?: number;
   maxTurns?: number;
   sessionTtlMs?: number;
+  // Opt in with an explicit projection of text safe to retain.
+  autoSummary?: { select(input: I, output: O): string | undefined; maxBytes?: number };
+  retrieval?: { query(input: I): string; embeddings?: EmbeddingModel; candidates?: number; topK?: number; dedupeSimilarity?: number };
   // Return only a short, safe summary for the current session.
   summarize?(input: I, output: O): string | undefined;
 }
 
 export type MemoryScope = { actor: Actor; memoryScope?: string };
 export type MemoryContext = { facts: { key: string; value: string }[]; history: string[] };
+
+export interface EmbeddingModel {
+  readonly id: string;
+  embed(texts: string[], signal: AbortSignal): Promise<{ vectors: number[][]; inputTokens?: number }>;
+}
+
+export type KnowledgeDocument = { id: string; title: string; text: string };
+export type DocumentVersion = { documentId: string; revision: string };
+export type Passage = DocumentVersion & {
+  title: string; chunk: number; start: number; text: string; score: number;
+};
+export type Citation = Omit<Passage, 'score' | 'text'> & { end: number };
+export type Evidence = Citation & { quote: string };
+
+export interface Reranker {
+  rerank(query: string, documents: readonly string[], signal: AbortSignal): Promise<{
+    results: { index: number; score: number }[]; inputTokens?: number;
+  }>;
+}
+
+export interface RagOptions<I> {
+  reranker?: Reranker;
+  candidateK?: number;
+  query(input: I): string;
+  authorizeRead(actor: Actor, documentId: string): boolean;
+  authorizeWrite(actor: Actor, documentId: string): boolean;
+  embeddings?: EmbeddingModel;
+  chunkSize?: number;
+  overlap?: number;
+  topK?: number;
+  minScore?: number;
+  maxBytes?: number;
+}
 
 export interface Definition<I, O, R = undefined> {
   id: string;
@@ -122,6 +175,7 @@ export interface Definition<I, O, R = undefined> {
   reader?: Reader<I, R>;
   planning?: Planning;
   memory?: AgentMemory<I, O>;
-  validate?(output: O, input: I, source: R, observations: readonly Observation[]): boolean;
+  rag?: RagOptions<I>;
+  validate?(output: O, input: I, source: R, observations: readonly Observation[], evidence: readonly Evidence[]): boolean;
   action?: Action<O>;
 }

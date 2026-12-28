@@ -1,6 +1,6 @@
 # 初构 Agent Kit
 
-为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。支持结构化提取、多轮只读查询、长期偏好与会话摘要。写操作由有权限的人确认后执行。离线演示无需模型或企微账号。
+为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。支持结构化提取、多轮只读查询、长期偏好、会话摘要和带原文引用的知识库问答。写操作由有权限的人确认后执行。离线演示无需模型或企微账号。
 
 我们的愿景是用 AI 改造各行各业的工作流。先沿用客户现有流程，帮一线员工在具体环节提效。积累足够的行业经验、验证工具成熟度后，再和客户评估是否值得重构。新项目可从[现有工作流提效与验收模板](docs/workflow-brief.md)和[架构提案](docs/delivery-architecture.md)开始。
 
@@ -91,13 +91,13 @@ try {
 }
 ```
 
-默认只生成一次。可以先用 `reader` 加载固定资料，按需开启下文的规划和记忆。带审批的流程使用 LangGraph.js 的 StateGraph、interrupt 和 Command。多 Agent 调度、向量检索和可视化编排尚未内置。
+默认只生成一次。可以用 `reader` 加载固定资料，按需开启规划、记忆和 RAG。带审批的流程使用 LangGraph.js 的 StateGraph、interrupt 和 Command。多 Agent 调度和可视化编排尚未内置。
 
 | 要做的事 | 从哪里改 |
 | --- | --- |
 | 定义输入输出、提示、业务版本和谁能发起 | [示例任务](examples/agents.ts) 中的 `extract` 和 `draftExample` |
 | 对接只读资料 | `reader.read` 接收校验后的输入和服务端上下文，返回值须通过 `reader.output`。模型看到的是 `{ input, source }` |
-| 校验事实和计算规则 | `validate(output, input, source, observations)` 必须返回 true 才能继续。第四个参数包含本次规划的完整查询记录。金额和业务规则应由应用代码核实 |
+| 校验事实和计算规则 | `validate(output, input, source, observations, evidence)` 必须返回 true 才能继续。第四个参数包含本次规划的完整查询记录，第五个参数包含核对后的引文。金额和业务规则应由应用代码核实 |
 | 审批后写入系统 | `action.authorize` 检查审核权限，`current` 只读核对当前版本，`execute` 使用 `idempotencyKey` 并返回确认回执。参考 [草稿示例](examples/draft.ts) |
 | 接入模型 | 使用 [LangChain.js 适配器](src/model.ts) 或实现 [Model](src/types.ts)。详见 [运维说明](docs/operations.md) |
 | 持久化和观测 | `storage` 传入 SQLite 或 PostgreSQL，`onEvent` 默认仅收到状态、错误码、用量和耗时等元数据 |
@@ -118,6 +118,33 @@ try {
 | `action` | 只有通过最终校验的结果可以进入人工审批。模型不能直接执行写操作。重启后审批沿用原提案 |
 
 详细的模型返回格式、预算、隔离、清除和备份方式见[运维手册](docs/operations.md#自主规划与记忆)。使用 `sqliteStore` 或 `postgresStore` 才能在重启后保留记忆。
+
+## RAG 知识库问答
+
+运行[员工手册示例](examples/rag.ts)，体验文档写入、重开 SQLite、按权限检索、回答和核对出处。
+
+```sh
+pnpm demo:rag
+pnpm demo:rag "会议室预订要提前多久？"
+pnpm demo:rag "停车场在哪？"
+```
+
+员工能查到差旅报销期限和会议室预订规则。管理层资料不会交给普通员工的模型。停车场问题未命中，返回 `NO_EVIDENCE` 并跳过生成。离线示例用原文摘录验证流程。
+
+在 `defineAgent` 中设置 `rag.query`、`authorizeRead`、`authorizeWrite` 即可启用。默认本地 BM25 检索，可选 `createEmbeddingModel` 进行向量与关键词混合检索。通过 `app.knowledge.upsert`、`search`、`remove` 管理资料。回答的 `task.citations` 含文档、版本和位置，`app.knowledge.evidence(task.id, actor)` 可取回对应原文。详见[接入与权限说明](docs/operations.md#rag-知识库)。
+
+[示例](examples/rag.ts)启用了本地独立重排。也可用 `createReranker` 适配外部服务。启用 `memory.autoSummary` 和 `memory.retrieval` 后支持本机抽取摘要、按相关性召回偏好和旧摘要、可选向量去重。查看 [记忆配置和执行链路](docs/operations.md#自动摘要与相关记忆)。
+
+## React 工作台与模型评测
+
+```sh
+pnpm --dir workbench install --frozen-lockfile
+pnpm studio
+```
+
+打开 [本地工作台](http://127.0.0.1:4410)。首次启动会在 `data/studio` 创建示例知识库并运行 6 个离线任务。可新建问答、查询示例物流、按状态筛选任务、查看 `task.trace`、管理文档和记忆、对比本机模型实测结果。工作台仅供本机单用户演示，独立于业务数据库，不要接入客户资料或对外转发端口。运行时与生成项目不依赖 React。
+
+`pnpm benchmark` 跑离线基线。配置真实模型后使用 `pnpm benchmark --live`，逐组查看提取、工具选择、带引文问答、准确率、P50/P95、token 和估算费用。详见[复测步骤与本机报告](docs/benchmark.md)。
 
 ## 试用 HTTP 服务
 
@@ -176,5 +203,6 @@ unset RUN_TOKEN REVIEW_TOKEN
 | `pnpm verify:wecom` | 使用官方 SDK 与本机 WebSocket 模拟服务互发消息，需要回环权限和可选依赖 |
 | `pnpm demo` | 两个通用示例，实际写入一次临时 SQLite 数据库 |
 | `pnpm demo:react` | 按偏好查询、根据工具结果调整计划、跨会话召回与清除 |
+| `pnpm demo:rag` | 员工手册问答、权限筛选和出处核对 |
 
 详细结果见[验收记录](docs/verification.md)。交付前检查 [部署、故障恢复与升级](docs/operations.md) 和 [选型与架构](docs/architecture.md)。内置模型协议测试使用真实 LangChain 客户端和模拟网络响应。供应商兼容、生产网络、权限体系与容器运行环境仍需按目标项目验收。

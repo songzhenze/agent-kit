@@ -10,9 +10,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
+    "benchmark": "pnpm run build && node --env-file-if-exists=.env dist/examples/benchmark.js",
+    "studio": "pnpm run build && pnpm --dir workbench build && pnpm --dir workbench start",
     "test": "pnpm run build && node --test --test-concurrency=1 dist/tests/*.test.js",
     "demo": "pnpm run build && node dist/examples/demo.js",
     "demo:react": "pnpm run build && node dist/examples/react.js",
+    "demo:rag": "pnpm run build && node dist/examples/rag.js",
     "assist": "pnpm run build && node scripts/assist.mjs",
     "demo:wecom": "pnpm run build && node dist/examples/wecom.js --demo",
     "wecom": "node --env-file-if-exists=.env dist/examples/wecom.js",

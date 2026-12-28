@@ -25,6 +25,7 @@ async function create(path, ...args) {
   for (const file of [
     'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/model.ts', 'src/http.ts',
     'src/generation.ts', 'src/memory.ts', 'examples/react.ts', 'tests/planning.test.ts', 'tests/memory.test.ts',
+    'src/trace.ts', 'src/knowledge.ts', 'src/retrieval.ts', 'examples/rag.ts', 'tests/rag.test.ts',
     'src/channels/types.ts', 'src/channels/text.ts', 'src/channels/store.ts', 'src/channels/router.ts',
     'src/channels/wecom.ts', 'src/channels/client.ts', 'examples/draft.ts', 'examples/bot.ts',
     'tests/channels.test.ts', 'tests/wecom.test.ts',
@@ -79,12 +80,14 @@ async function create(path, ...args) {
     pkg.scripts.assist = pkg.scripts.demo;
     pkg.scripts.eval = 'pnpm run build && node --env-file-if-exists=.env dist/examples/eval.js';
   } else delete pkg.scripts.assist;
+  delete pkg.scripts.studio;
+  delete pkg.scripts.benchmark;
   delete pkg.scripts.new;
   delete pkg.scripts['verify:starter'];
   delete pkg.scripts['verify:wecom'];
   await save('package.json', JSON.stringify(pkg, null, 2) + '\n');
   await save('README.md', (await read(starter + 'README.md'))
-    .replaceAll('starter-agent', name).replace('../docs/operations.md', 'OPERATIONS.md'));
+    .replaceAll('starter-agent', name).replaceAll('../docs/operations.md', 'OPERATIONS.md'));
   console.log('已创建独立项目', target);
   console.log('进入项目后运行 pnpm install --frozen-lockfile && pnpm test && pnpm demo');
 }
