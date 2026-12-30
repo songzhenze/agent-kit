@@ -1,11 +1,12 @@
 import { createRuntime } from '../src/index.js';
-import { configuredModel, configuredStore, listen } from '../src/service.js';
+import { configuredLimits, configuredModel, configuredStore, listen, logProtection } from '../src/service.js';
 import { draftExample, extract, offline } from './agents.js';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
 async function start() {
   const kit = createRuntime({
+    limits: configuredLimits('shared'), onProtection: logProtection,
     project: 'examples', model: configuredModel(offline), storage: await configuredStore(),
     onEvent: (event) => console.log(JSON.stringify(event)),
   });

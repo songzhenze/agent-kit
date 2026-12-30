@@ -23,7 +23,8 @@ async function create(path, ...args) {
   for (const dir of ['src', 'src/channels', 'examples', 'tests']) await mkdir(join(target, dir));
   const save = (path, content) => writeFile(join(target, path), content, { flag: 'wx' });
   for (const file of [
-    'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/model.ts', 'src/http.ts',
+    'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/spend.ts', 'src/model.ts', 'src/http.ts',
+    'tests/protection.test.ts',
     'src/generation.ts', 'src/memory.ts', 'examples/react.ts', 'tests/planning.test.ts', 'tests/memory.test.ts',
     'src/trace.ts', 'src/knowledge.ts', 'src/retrieval.ts', 'examples/rag.ts', 'tests/rag.test.ts',
     'src/channels/types.ts', 'src/channels/text.ts', 'src/channels/store.ts', 'src/channels/router.ts',

@@ -1,9 +1,10 @@
 import { createRuntime } from '../src/index.js';
-import { configuredModel, configuredStore, listen } from '../src/service.js';
+import { configuredLimits, configuredModel, configuredStore, listen, logProtection } from '../src/service.js';
 import { agent, offline } from './agent.js';
 
 async function main() {
   const runtime = createRuntime({
+    limits: configuredLimits('shared'), onProtection: logProtection,
     project: agent.id, model: configuredModel(offline), storage: await configuredStore(),
     onEvent: (event) => console.log(JSON.stringify(event)),
   });

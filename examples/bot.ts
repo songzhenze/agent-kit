@@ -5,7 +5,7 @@ import {
   connectWecom, createChannelRouter, createRuntime, openChannelStore, parseWecom, textRoute,
   wecomSettings, type ChannelOptions, type Definition, type Model,
 } from '../src/index.js';
-import { configuredModel, configuredStore } from '../src/service.js';
+import { configuredLimits, configuredModel, configuredStore, logProtection } from '../src/service.js';
 import { draftExample } from './draft.js';
 
 async function demo(options: Pick<ChannelOptions, 'store' | 'runtime' | 'project' | 'route'>, sample?: string) {
@@ -59,7 +59,8 @@ export async function runBot<I, O>(project: string, agent: Definition<I, O>, off
     const model = simulate ? offline : configuredModel(offline);
     const storage = simulate ? undefined : await configuredStore();
     if (storage) cleanup.defer(storage.close);
-    const runtime = createRuntime({ project, model, storage });
+    const runtime = createRuntime({ project, model, storage,
+      limits: simulate ? undefined : configuredLimits('member'), onProtection: logProtection });
     if (!storage) cleanup.defer(runtime.close);
     const store = await openChannelStore(simulate ? {} : { directory, databaseUrl: process.env.DATABASE_URL });
     cleanup.defer(store.close);

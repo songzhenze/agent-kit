@@ -157,7 +157,7 @@ await app.knowledge.remove('handbook', 'travel', { actor: editor });
 
 外部重排通过 `createReranker({ model, baseURL, apiKey })` 调用 `POST /rerank`，发送查询和已授权候选的标题、正文。应先获得外发许可。要求 `results` 为所有候选各返回一个从 0 开始的 `index` 和有限 `relevance_score`，可通过 `usage.total_tokens` 回报用量。也可实现 `Reranker`。重复或缺失编号、撤权、版本变化、超时和服务异常均停止本次检索。初检与重排分数的量纲可能不同。
 
-每个任务检索计一次读取。查询向量、记忆向量与重排报告的 token 计入任务输入总量，按配置的输入单价估算。生成和向量单价有差异时，须分别向供应商核对费用。独立的 SDK 导入与检索不使用任务预算，需由后端限流。内置实现会扫描有权限的文档并在进程中排序，适合小型知识库。扩大规模前需测量延迟与内存占用。
+每个任务检索计一次读取。查询向量、记忆向量与重排报告的 token 计入任务输入总量，按配置的输入单价估算。生成和向量单价有差异时，须分别向供应商核对费用。独立的 SDK 导入与检索共用已开启的项目日预算，单任务预算和个人启动频率只适用于任务。后端需要自行控制独立接口的调用频率。内置实现会扫描有权限的文档并在进程中排序，适合小型知识库。扩大规模前需测量延迟与内存占用。
 
 ### 授权、更新和留存
 
@@ -167,18 +167,45 @@ await app.knowledge.remove('handbook', 'travel', { actor: editor });
 
 ## 限制和观测
 
+### 请求频率与消费保护
+
+不填金额和 token 预算即可离线使用。接入付费模型时，先在供应商侧设置硬额度，再按实际单价和正常任务的用量选填应用预算。调整环境变量后重启对应进程。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `AGENT_PER_MINUTE` / `AGENT_CONCURRENCY` | 60 / 4 | 单个运行时的滚动分钟次数和同时执行数，包含任务启动和审批 |
+| `AGENT_USER_PER_MINUTE` / `AGENT_USER_CONCURRENCY` | 20 / 3 | 按服务端确认的成员 ID 限制任务启动，跨会话合并计算。审批、查询和取消不占个人额度 |
+| `AGENT_MAX_TOTAL_TOKENS` | 关闭 | 单任务累计输入和输出 token 上限 |
+| `AGENT_MAX_COST` | 关闭 | 单任务估算费用上限 |
+| `AGENT_DAILY_COST` | 关闭 | 同一数据库、同一 project 的当日估算费用上限 |
+| `AGENT_INPUT_PER_MILLION` / `AGENT_OUTPUT_PER_MILLION` | 未填 | 设置任一金额上限时两项均需填写，分别为每百万输入、输出 token 单价。可有一项为零，币种须与预算一致 |
+| `AGENT_WARN_PERCENT` / `AGENT_BUDGET_TIME_ZONE` | 80 / Asia/Shanghai | 日预算预警百分比（1–100 的整数）和自然日时区 |
+
+服务通过 `configuredLimits('member')` 读取成员策略。企微使用成员身份。示例 HTTP 使用共享令牌，选用 `configuredLimits('shared')` 跳过个人限制。接入独立认证后再切换为成员策略。SDK 默认按成员计算，固定服务身份可显式传 `limits: { perUser: false }`。频率状态保存在进程内，重启清空，多实例的总频率需由网关控制。个人超限返回 `USER_LIMIT`，运行时忙返回 `BUSY`，HTTP 均为 429。企微遇到个人限制会提示稍后重试，保留之前的追问上下文。
+
+HTTP 和企微仅在 `MODEL_MODE=live` 时读取预算。行业项目的 MCP 和样本回放还需显式传 `--live`，模型配置和预算通过各自进程环境传入。它们只持久化日汇总，任务仍在内存中。要合并统计，各入口使用相同的 project、存储位置、币种、单价、时区和上限。SDK 直接传入的 `limits` 与环境变量无关。
+
+仅开启日预算时才在模型调用前查当日总额，返回后按本次用量原子累加。SQLite 和 PostgreSQL 自动创建 `agent_kit_spend`，每个项目每天一行，金额以十亿分之一货币单位向上取整。内存模式关闭后清空。生成、ReAct 各轮、知识库入库与检索向量、记忆向量、外部重排共用额度。后几项按输入单价估算。可确认的用量即使对应无效回答也计入。未上报用量或账本异常会停止当前调用的后续处理。
+
+按调用前的日期归账。达到日上限后保留本次已通过校验的结果，后续需要模型的步骤停止，次日自动恢复。已创建的任务通过 `task.error` 返回 `BUDGET_EXCEEDED`。查询已有任务、审批、纯关键词检索和内置本地重排仍可用。此策略没有预扣，最后一笔、并发在途请求、超时或用量缺失会使实际账单超过上限。不要将日汇总当作供应商账单。
+
+服务将 `onProtection` 事件以 JSON 写入标准错误，SDK 可自行订阅。关注 `rate_limit`、`task_budget`、`usage_missing` 和 `accounting_error`。跨过预警线时记录一次 `daily_warning`，直接到达上限时优先记录 `daily_limit`，之后的拦截记录 `daily_blocked`。事件只包含项目、时间、阈值、用量或任务标识等元数据，不含成员 ID、业务原文和凭据。
+
+### SDK 配置示例
+
 在 `createRuntime` 的 `limits` 中按项目配置。默认每个运行时并发 4 个操作，滚动一分钟最多 60 次启动或审批。每阶段超时 15 秒，审批有效期 24 小时。默认单任务最多 6 步，读取每次尝试、模型调用、等待审批和批准写入各计一步。只读工具仅在抛出 `new KitError('BUSY')` 时进行退避重试，默认 1 次，最多 3 次。写工具不自动重试。
 
 ```ts
 const limits = {
   timeoutMs: 15_000, approvalTtlMs: 86_400_000, concurrency: 4, perMinute: 60,
+  perUser: { concurrency: 3, perMinute: 20 },
   maxSteps: 6, readRetries: 1, maxInputBytes: 32_768, maxOutputTokens: 1024,
   maxTotalTokens: 6000,
-  cost: { inputPerMillion: 1, outputPerMillion: 2, maxCost: 0.01 },
+  cost: { inputPerMillion: 1, outputPerMillion: 2, maxCost: 0.01, maxDailyCost: 50 },
 };
 ```
 
-最后两项默认关闭，示例单价仅用于演示。三项金额须使用同一币种。maxOutputTokens 限制单次生成，maxTotalTokens 和费用按整个任务累计。每轮调用前按剩余额度收紧输出上限，返回后按报告的输入与输出 token 核算。启用总量或金额限制时，缺少用量或超限会阻止采用结果和写操作。已发出的请求仍可能计费。折扣、缓存、工具费等以供应商账单为准。硬性总支出上限需在模型网关或供应商侧配置。多实例需配置全局限流。
+最后两项默认关闭，示例单价仅用于演示。`maxOutputTokens` 限制单次生成，`maxTotalTokens` 和 `maxCost` 按整个任务累计。每轮调用前按剩余任务额度收紧输出上限，返回后按报告的输入与输出 token 核算。缺少用量或超出单任务预算会阻止采用结果和写操作。单独启用 `maxDailyCost` 不改变提示词和输出上限。折扣、缓存、工具费等以供应商账单为准。
 
 原始业务输入、只读结果和组合后发送给模型的数据需符合 JSON 校验与字节上限。模型输出和动作回执各限制为 64 KiB。请用无敏感信息的短标识作 requestKey 和证据编号。默认事件不含原文，常见的全局 LangChain / LangSmith tracing 和 verbose 开关为 true 时会拒绝启动或调用。注意客户的自定义工具、网关和追踪系统也可能记录数据。
 

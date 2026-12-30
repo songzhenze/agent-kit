@@ -69,6 +69,7 @@ async function inspect(target, name, profile) {
   assert.ok((await read('OPERATIONS.md')).includes('agent_kit_memory'));
   assert.ok(pkg.scripts['demo:rag'] && (await read('README.md')).includes('pnpm demo:rag'));
   assert.ok((await read('OPERATIONS.md')).includes('agent_kit_knowledge'));
+  assert.ok((await read('OPERATIONS.md')).includes('AGENT_DAILY_COST'));
   assert.ok((await read('README.md')).includes('(WECOM.md)'));
   assert.ok((await read('WECOM.md')).includes('WECOM_BOT_ID'));
   assert.ok(!pkg.scripts.studio && !pkg.scripts.benchmark);
@@ -89,7 +90,14 @@ async function inspect(target, name, profile) {
   assert.ok((await read('README.md')).includes('(OPERATIONS.md)'));
   assert.match(await read('OPERATIONS.md'), /recover/);
   const example = await read('.env.example');
+  assert.match(example, /^AGENT_USER_PER_MINUTE=20$/m);
+  assert.match(example, /^AGENT_USER_CONCURRENCY=3$/m);
+  assert.ok((await read('examples/server.ts')).includes("configuredLimits('shared')"));
+  assert.ok((await read('examples/bot.ts')).includes("configuredLimits('member')"));
+  assert.ok((await read('src/spend.ts')).includes('agent_kit_spend'));
+  assert.ok((await read('tests/protection.test.ts')).includes('daily_warning'));
   for (const key of ['RUN_TOKEN', 'REVIEW_TOKEN', 'MODEL_API_KEY', 'DATABASE_URL', 'WECOM_BOT_SECRET',
+    'AGENT_MAX_TOTAL_TOKENS', 'AGENT_MAX_COST', 'AGENT_DAILY_COST', 'AGENT_INPUT_PER_MILLION', 'AGENT_OUTPUT_PER_MILLION',
     'WECOM_BOT_ID', 'WECOM_WEBHOOK_KEY', 'WECOM_RUN_USERS', 'WECOM_REVIEW_USER', 'WECOM_GROUP_IDS', 'WECOM_BOT_NAME'])
     assert.match(example, new RegExp('^' + key + '=$', 'm'));
   const files = await readdir(target, { recursive: true, withFileTypes: true });

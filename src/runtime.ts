@@ -8,10 +8,11 @@ import { prepare, resume } from './graph.js';
 import { bounded, gate, limits, metering, type Limits } from './limits.js';
 import { tracer, type Tracer } from './trace.js';
 import { assertPrivateTracing } from './model.js';
+import { dailyBudget, type SpendStore } from './spend.js';
 import { memoryStore, type Storage } from './storage.js';
 import {
   KitError, type Actor, type Citation, type Code, type Definition, type DocumentVersion, type MemoryScope,
-  type Model, type Status, type Task,
+  type Model, type ProtectionDetail, type ProtectionEvent, type Status, type Task,
 } from './types.js';
 
 type Spec = Definition<unknown, unknown, unknown>;
@@ -22,6 +23,9 @@ type Options = {
   storage?: Storage;
   limits?: Partial<Limits>;
   onEvent?: (event: Event) => void;
+  onProtection?: (event: ProtectionEvent) => void;
+  // Optional separate aggregate ledger for processes that discard task history.
+  spendStore?: SpendStore;
   now?: () => number;
 };
 
@@ -54,8 +58,14 @@ export function createRuntime(options: Options) {
   if (!id.safeParse(project).success || typeof model?.generate !== 'function') throw new KitError('INVALID_CONFIG');
   assertPrivateTracing();
   const limit = limits(options.limits);
-  const enter = gate(limit);
+  function report(event: ProtectionDetail) {
+    try {
+      void Promise.resolve(options.onProtection?.(structuredClone({ ...event, project, at: now() }))).catch(() => {});
+    } catch { /* An unavailable log sink must never change the task outcome. */ }
+  }
+  const enter = gate(limit, report);
   const { ledger, saver, close } = options.storage ?? memoryStore();
+  const budget = dailyBudget(project, limit.cost, options.spendStore ?? ledger.spend, now, report);
   const agents = new Map<string, Spec>();
   const active = new Map<string, { controller: AbortController; trace: Tracer }>();
   const thread = (task: Task) => project + '/' + task.id;
@@ -74,7 +84,7 @@ export function createRuntime(options: Options) {
     const spec = current.get(name);
     if (!spec) throw new KitError('NOT_FOUND');
     return { actor, spec };
-  });
+  }, budget);
   const memory = agentMemory(project, ledger.memory, now, (name, who) => {
     const actor = principal(who);
     return { spec: resolve(name, actor), actor };
@@ -108,6 +118,8 @@ export function createRuntime(options: Options) {
     const next = { ...task, ...fields, status, revision: task.revision + 1, updatedAt: now() };
     if (!await ledger.replace(next, task.revision)) throw new KitError('CONFLICT');
     emit(next);
+    if (next.error === 'BUDGET_EXCEEDED')
+      report({ kind: 'task_budget', taskId: next.id, agent: next.agent, usage: next.usage });
     return next;
   }
 
@@ -185,11 +197,11 @@ export function createRuntime(options: Options) {
               if (!sources.some(s => s.documentId === documentId)) sources.push({ documentId, revision });
           }
           const steps = generation({
-            spec, input, model, limit, meter, trace, rounds, context: { actor, runId, project, signal },
+            spec, input, model, budget, limit, meter, trace, rounds, context: { actor, runId, project, signal },
             passages, references: citations,
             // History cannot introduce evidence from documents outside this retrieval.
             memory: session && await trace.run({ stage: 'recall' }, signal,
-              () => session.recall(sources, { input, signal, meter })),
+              () => session.recall(sources, { input, signal, meter, budget })),
           });
           signal.throwIfAborted();
           const output = spec.action ? await prepare(saver, thread(task), steps, signal)
@@ -220,7 +232,7 @@ export function createRuntime(options: Options) {
       } finally {
         active.delete(task.id);
       }
-    });
+    }, actor.id);
   }
 
   async function decide(taskId: string,

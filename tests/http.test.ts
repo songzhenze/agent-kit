@@ -156,6 +156,7 @@ test('按字节限制 64 KiB，同时覆盖已声明长度和分块传输', asyn
 
 test('只返回受支持的 KitError 错误码，运行时异常内容不进入响应', async () => {
   for (const [error, status, code] of [
+    [new KitError('USER_LIMIT'), 429, 'USER_LIMIT'], [new KitError('BUSY'), 429, 'BUSY'],
     [new KitError('CONFLICT'), 409, 'CONFLICT'], [new KitError('FORBIDDEN'), 403, 'FORBIDDEN'],
     [new KitError('NOT_FOUND'), 404, 'NOT_FOUND'], [new KitError('TIMEOUT'), 504, 'TIMEOUT'],
     [new Error('private-exception'), 500, 'INTERNAL_ERROR'],

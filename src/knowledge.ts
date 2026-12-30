@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { bounded, type Limits, type metering } from './limits.js';
 import { tracer } from './trace.js';
+import type { DailyBudget } from './spend.js';
 import { embed, ranker, reorder, split, type Chunk } from './retrieval.js';
 import {
   KitError, type Actor, type Citation, type Definition, type DocumentVersion, type KnowledgeDocument,
@@ -94,7 +95,7 @@ type Access = { actor: Actor; signal?: AbortSignal };
 type Meter = ReturnType<typeof metering>;
 
 export function knowledgeBase(project: string, storage: Repository | undefined, limit: Limits,
-  resolve: (name: string, actor: Actor) => { spec: Spec; actor: Actor }) {
+  resolve: (name: string, actor: Actor) => { spec: Spec; actor: Actor }, budget?: DailyBudget) {
   function open(spec: Spec) {
     if (!storage || !spec.rag) throw new KitError('INVALID_CONFIG');
     const store = storage;
@@ -115,7 +116,8 @@ export function knowledgeBase(project: string, storage: Repository | undefined, 
       if (embeddings) {
         for (let i = 0; i < chunks.length; i += 16) {
           const batch = chunks.slice(i, i + 16);
-          const { vectors } = await embed(embeddings, batch.map(item => item.text), signal);
+          const { vectors } = await embed(embeddings, batch.map(item => item.text), signal, budget,
+            () => writable(actor, doc.id));
           batch.forEach((chunk, j) => { chunk.vector = vectors[j]!; });
           if (vectors[0]!.length !== chunks[0]!.vector!.length) throw new KitError('INVALID_OUTPUT');
         }
@@ -131,7 +133,10 @@ export function knowledgeBase(project: string, storage: Repository | undefined, 
       if (!allowed.length) return [];
       let vector: number[] | undefined;
       if (embeddings) {
-        const { vectors, inputTokens } = await embed(embeddings, [query], signal);
+        const { vectors, inputTokens } = await embed(embeddings, [query], signal, budget, () => {
+          if (spec.authorize(actor) !== true || !allowed.some(([key]) => authorizeRead(actor, key) === true))
+            throw new KitError('FORBIDDEN');
+        });
         meter?.record(inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 });
         vector = vectors[0];
       }
@@ -167,9 +172,8 @@ export function knowledgeBase(project: string, storage: Repository | undefined, 
           if (spec.authorize(actor) !== true || pool.some(p => authorizeRead(actor, p.documentId) !== true))
             throw new KitError('FORBIDDEN');
         }
-        await verify();
         meter?.outputLimit();
-        const { ranked, inputTokens } = await reorder(reranker, query, pool, signal);
+        const { ranked, inputTokens } = await reorder(reranker, query, pool, signal, budget, verify);
         meter?.record(inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 });
         await verify();
         return ranked.slice(0, config.topK!);

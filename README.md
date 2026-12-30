@@ -146,6 +146,12 @@ pnpm studio
 
 `pnpm benchmark` 跑离线基线。配置真实模型后使用 `pnpm benchmark --live`，逐组查看提取、工具选择、带引文问答、准确率、P50/P95、token 和估算费用。详见[复测步骤与本机报告](docs/benchmark.md)。
 
+## 防刷与费用控制
+
+默认每个运行时每分钟 60 次、并发 4 个操作。企微等独立成员入口还按每人每分钟 20 次、并发 3 个任务限制。共享令牌的 HTTP 示例、单账号 MCP、工作台和批量评测跳过个人限制。正常问答不增加模型调用、提示词或用户操作。
+
+接入付费模型时可在 [环境变量示例](.env.example) 配置单任务 token、单任务费用和项目日预算。预算默认关闭。启用日预算后，默认达到 80% 记录预警，达到上限后暂停新的模型调用，次日恢复。并发和已发出的请求仍可能计费，硬额度请在模型供应商侧设置。详见[配置与日志说明](docs/operations.md#请求频率与消费保护)。
+
 ## 试用 HTTP 服务
 
 本机启动时可在同一终端临时生成两枚不同的令牌。示例默认绑定本地回环。运行前确认当前终端没有设置外部的 DATABASE_URL 和生产配置。
@@ -197,6 +203,7 @@ unset RUN_TOKEN REVIEW_TOKEN
 | --- | --- |
 | `pnpm typecheck` | TypeScript 严格检查 |
 | `pnpm test` | 离线模型、模拟协议响应、审批、预算、HTTP、并发、SQLite 跨进程重启与写后崩溃。未设置 TEST_DATABASE_URL 时跳过 PostgreSQL 相关测试 |
+| `pnpm build && node scripts/verify-protection.mjs` | 使用本地模拟响应，逐对核对防护开关前后的模型请求体、用量和额外耗时 P95。默认用临时 SQLite，可通过 TEST_DATABASE_URL 增测专用 PostgreSQL |
 | `TEST_DATABASE_URL="$TEST_DB" pnpm test` | TEST_DB 指向临时专用 PostgreSQL 数据库，增加真实连接池竞争、重启和故障恢复验证。测试会建表，不可使用业务库 |
 | `pnpm verify:starter` | 生成通用、货代、制造、零售四个独立工程，离线安装、测试、演示和 HTTP 回环，行业工程再做样本回放、MCP 发现与工具调用。需要依赖缓存和本机回环权限 |
 | `pnpm demo:wecom` | 不联网的企微文本、追问、私聊审核和去重演示 |

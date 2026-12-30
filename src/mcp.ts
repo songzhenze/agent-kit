@@ -4,16 +4,18 @@ import { z } from 'zod';
 import { createTextAssistant } from './assistant.js';
 import { createRuntime } from './runtime.js';
 import { gate, limits } from './limits.js';
-import { configuredModel } from './service.js';
+import { configuredLimits, configuredModel, configuredSpendLedger, logProtection } from './service.js';
 import { KitError } from './types.js';
 
 // Local, single-principal stdio only. No file access, arbitrary tool dispatch or approval surface.
-export function serveAssistant(id: string, profile: unknown, live = false) {
+export async function serveAssistant(id: string, profile: unknown, live = false) {
   const { agent, offline, title, names } = createTextAssistant(id, profile);
   if (live && process.env.MODEL_MODE !== 'live') throw new KitError('INVALID_CONFIG');
   const model = live ? configuredModel(offline) : offline;
-  const enter = gate(limits());
-  return serveStdio(() => {
+  const policy = live ? configuredLimits('shared') : limits({ perUser: false });
+  const enter = gate(policy, event => logProtection({ ...event, project: id, at: Date.now() }));
+  const ledger = await configuredSpendLedger(policy);
+  const handle = serveStdio(() => {
     const server = new McpServer({ name: 'agent-kit', version: '1.0.0' });
     server.registerTool('review_text', {
       title, description: title + '。字段为' + names.join('、') + '。' +
@@ -25,7 +27,8 @@ export function serveAssistant(id: string, profile: unknown, live = false) {
       try {
         return await enter(async () => {
           // Drop this call's ledger on completion. A long-running host should not retain past materials.
-          const runtime = createRuntime({ project: id, model });
+          const runtime = createRuntime({ project: id, model, limits: policy,
+            spendStore: ledger?.spend, onProtection: logProtection });
           try {
             runtime.register(agent);
             const task = await runtime.start(id, input, {
@@ -43,4 +46,8 @@ export function serveAssistant(id: string, profile: unknown, live = false) {
     });
     return server;
   });
+  if (ledger) process.stdin.once('end', () => {
+    void ledger.close().catch(() => { process.exitCode = 1; });
+  });
+  return handle;
 }

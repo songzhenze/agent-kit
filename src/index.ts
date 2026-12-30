@@ -8,6 +8,7 @@ export { memoryStore, sqliteStore, postgresStore, type Storage } from './storage
 export { KitError } from './types.js';
 export type * from './types.js';
 export type { Limits } from './limits.js';
+export { configuredLimits } from './service.js';
 export { createAgentServer, type HttpRuntime } from './http.js';
 export { createChannelRouter, type ChannelOptions } from './channels/router.js';
 export { openChannelStore, type ChannelStore } from './channels/store.js';

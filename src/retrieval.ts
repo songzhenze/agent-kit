@@ -1,4 +1,5 @@
 import { KitError, type EmbeddingModel, type Passage, type Reranker } from './types.js';
+import type { DailyBudget } from './spend.js';
 
 export type Chunk = { start: number; text: string; vector?: number[] };
 
@@ -26,10 +27,15 @@ export function split(text: string, size: number, overlap: number): Chunk[] {
   return chunks;
 }
 
-export async function embed(model: EmbeddingModel, texts: string[], signal: AbortSignal) {
+export async function embed(model: EmbeddingModel, texts: string[], signal: AbortSignal,
+  budget: DailyBudget, authorize: () => void) {
   signal.throwIfAborted();
   try {
-    const { vectors, inputTokens } = await model.embed([...texts], signal);
+    const send = () => {
+      authorize(); // Recheck after any asynchronous budget lookup.
+      return model.embed([...texts], signal);
+    };
+    const { vectors, inputTokens } = await (budget ? budget.input(signal, send) : send());
     signal.throwIfAborted();
     if (!Array.isArray(vectors) || vectors.length !== texts.length ||
         (inputTokens !== undefined && (!Number.isSafeInteger(inputTokens) || inputTokens < 0)))
@@ -125,10 +131,15 @@ export const localReranker: Reranker = {
   },
 };
 
-export async function reorder(reranker: Reranker, query: string, pool: Passage[], signal: AbortSignal) {
+export async function reorder(reranker: Reranker, query: string, pool: Passage[], signal: AbortSignal,
+  budget: DailyBudget, verify: () => Promise<void>) {
   let reply;
   try {
-    reply = await reranker.rerank(query, pool.map(p => p.title + '\n' + p.text), signal);
+    const send = async () => {
+      await verify();
+      return reranker.rerank(query, pool.map(p => p.title + '\n' + p.text), signal);
+    };
+    reply = await (budget && reranker !== localReranker ? budget.input(signal, send) : send());
   } catch (error) {
     signal.throwIfAborted();
     throw new KitError(error instanceof KitError ? error.code : 'MODEL_ERROR');

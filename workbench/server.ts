@@ -43,7 +43,7 @@ const model = fakeModel(({ input }) => {
   const messages = seen.map((o, i) => (terse ? '' : i ? '预计送达 ' : '当前位于 ') + String(o.output));
   return { plan: [], next: { finish: { answer: id + ' · ' + messages.join('，') } } };
 });
-const app = createRuntime({ project, storage, model });
+const app = createRuntime({ project, storage, model, limits: { perUser: false } });
 const base = { version: '1', input: fields, output: answer, authorize: allowed,
   memory: {
     keys: ['format'], autoSummary: { select: (_: z.infer<typeof fields>, out: z.infer<typeof answer>) => out.answer, maxBytes: 256 },

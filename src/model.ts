@@ -1,7 +1,7 @@
 import { HumanMessage, SystemMessage, isAIMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
 import { z } from 'zod';
-import { KitError, type EmbeddingModel, type Reranker, type Model, type ModelRequest, type ModelReply } from './types.js';
+import { KitError, type EmbeddingModel, type Reranker, type Model, type ModelRequest, type ModelReply, type Usage } from './types.js';
 
 type Options = {
   model: string;
@@ -15,6 +15,13 @@ const tokenCounts = z.object({
   prompt_tokens: z.int().nonnegative(),
   completion_tokens: z.int().nonnegative(),
 });
+const embeddingUsage = z.object({ prompt_tokens: z.int().nonnegative() }).optional();
+const rerankUsage = z.object({ total_tokens: z.int().nonnegative() }).optional();
+
+// Keep only verified counts from rejected responses. Never retain the SDK error or response body.
+export class InvalidModelReply extends KitError {
+  constructor(readonly usage?: Usage) { super('INVALID_OUTPUT'); }
+}
 
 // LangChain can register tracing or console callbacks globally, even when verbose is false.
 export function assertPrivateTracing(): void {
@@ -58,12 +65,12 @@ export function createEmbeddingModel(options: Omit<Options, 'method'>): Embeddin
   const { model, apiKey, baseURL, send } = connection(options);
   const response = z.object({
     data: z.array(z.object({ index: z.int().nonnegative(), embedding: z.array(z.number()).min(1).max(4096) })),
-    usage: z.object({ prompt_tokens: z.int().nonnegative() }).optional(),
   });
   async function embed(texts: string[], signal: AbortSignal) {
     assertPrivateTracing();
     signal.throwIfAborted();
     let status: number | undefined;
+    let inputTokens: number | undefined;
     try {
       const reply = await send(baseURL + '/embeddings', {
         method: 'POST', redirect: 'error', signal,
@@ -72,15 +79,19 @@ export function createEmbeddingModel(options: Omit<Options, 'method'>): Embeddin
       });
       status = reply.status;
       if (!reply.ok) throw new KitError('MODEL_ERROR');
-      const { data, usage } = response.parse(await reply.json());
+      const body = await reply.json();
+      inputTokens = embeddingUsage.parse(body?.usage)?.prompt_tokens;
+      const { data } = response.parse(body);
       data.sort((a, b) => a.index - b.index);
       if (texts.length !== data.length || data.some((entry, i) => entry.index !== i))
         throw new KitError('INVALID_OUTPUT');
-      return { vectors: data.map(item => item.embedding), inputTokens: usage?.prompt_tokens };
+      return { vectors: data.map(item => item.embedding), inputTokens };
     } catch {
       signal.throwIfAborted();
       if (status && [429, 502, 503, 504].includes(status)) throw new KitError('MODEL_BUSY');
-      throw new KitError(status && status >= 200 && status < 300 ? 'INVALID_OUTPUT' : 'MODEL_ERROR');
+      if (status && status >= 200 && status < 300)
+        throw new InvalidModelReply(inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 });
+      throw new KitError('MODEL_ERROR');
     }
   }
   return Object.freeze({ id: JSON.stringify([baseURL, model]), embed });
@@ -89,10 +100,11 @@ export function createEmbeddingModel(options: Omit<Options, 'method'>): Embeddin
 export function createChatModel(options: Options): Model {
   const { model, apiKey, baseURL, method, send } = connection(options);
 
-  async function generate({ system, input, schema, maxTokens, signal }: ModelRequest): Promise<ModelReply> {
+  async function generate({ system, input, schema, maxTokens, signal, captureRejectedUsage }: ModelRequest): Promise<ModelReply> {
     assertPrivateTracing();
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new KitError('INVALID_CONFIG');
     let status: number | undefined;
+    let backup: Response | undefined;
     try {
       signal.throwIfAborted();
       const chat = new ChatOpenAI({
@@ -112,6 +124,9 @@ export function createChatModel(options: Options): Model {
           fetch: async (url, init) => {
             const response = await send(url, { ...init, redirect: 'error' });
             status = response.status;
+            // The SDK may throw on truncation before returning raw metadata. Only
+            // keep a local stream branch for daily accounting, parse it on error.
+            if (captureRejectedUsage && response.ok) backup = response.clone();
             return response;
           },
         },
@@ -141,7 +156,14 @@ export function createChatModel(options: Options): Model {
       // SDK errors can include headers, model output and validation details. Never attach the cause.
       if (signal.aborted || !status) throw new KitError('MODEL_ERROR');
       if ([429, 502, 503, 504].includes(status)) throw new KitError('MODEL_BUSY');
-      throw new KitError(status >= 200 && status < 300 ? 'INVALID_OUTPUT' : 'MODEL_ERROR');
+      if (status >= 200 && status < 300) {
+        const body = await backup?.json().catch(() => undefined);
+        const counts = tokenCounts.safeParse(body?.usage).data;
+        throw new InvalidModelReply(counts && { inputTokens: counts.prompt_tokens, outputTokens: counts.completion_tokens });
+      }
+      throw new KitError('MODEL_ERROR');
+    } finally {
+      if (backup && !backup.bodyUsed) void backup.body?.cancel().catch(() => {});
     }
   }
   return Object.freeze({ name: model.trim(), generate });
@@ -171,12 +193,12 @@ export function createReranker(options: Omit<Options, 'method'>): Reranker {
   const { model, apiKey, baseURL, send } = connection(options);
   const schema = z.object({
     results: z.array(z.object({ index: z.int().nonnegative(), relevance_score: z.number() })),
-    usage: z.object({ total_tokens: z.int().nonnegative() }).optional(),
   });
   async function rerank(query: string, documents: readonly string[], signal: AbortSignal) {
     assertPrivateTracing();
     signal.throwIfAborted();
     let status: number | undefined;
+    let inputTokens: number | undefined;
     try {
       const response = await send(baseURL + '/rerank', {
         method: 'POST', redirect: 'error', signal,
@@ -185,13 +207,16 @@ export function createReranker(options: Omit<Options, 'method'>): Reranker {
       });
       status = response.status;
       if (!response.ok) throw new KitError('MODEL_ERROR');
-      const { results, usage } = schema.parse(await response.json());
-      return { results: results.map(r => ({ index: r.index, score: r.relevance_score })),
-        inputTokens: usage?.total_tokens };
+      const body = await response.json();
+      inputTokens = rerankUsage.parse(body?.usage)?.total_tokens;
+      const { results } = schema.parse(body);
+      return { results: results.map(r => ({ index: r.index, score: r.relevance_score })), inputTokens };
     } catch {
       signal.throwIfAborted();
       if (status && [429, 502, 503, 504].includes(status)) throw new KitError('MODEL_BUSY');
-      throw new KitError(status && status >= 200 && status < 300 ? 'INVALID_OUTPUT' : 'MODEL_ERROR');
+      if (status && status >= 200 && status < 300)
+        throw new InvalidModelReply(inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 });
+      throw new KitError('MODEL_ERROR');
     }
   }
   return Object.freeze({ rerank });

@@ -4,6 +4,7 @@ import {
   createChatModel, createRuntime, defineAgent, defineTool, fakeModel, localReranker,
   type Model, type Usage,
 } from '../src/index.js';
+import { configuredLimits, configuredSpendLedger, logProtection } from '../src/service.js';
 
 const actor = { id: 'tester', roles: [] };
 const input = z.strictObject({ text: z.string() });
@@ -73,14 +74,16 @@ export function summarize(rows: Row[], price?: z.infer<typeof pricing>) {
     p50: percentile(0.5), p95: percentile(0.95), complete, inputTokens, outputTokens, price, cost };
 }
 
-export async function evaluateModel(model: Model, price?: z.infer<typeof pricing>) {
+export async function evaluateModel(model: Model, price?: z.infer<typeof pricing>,
+  protection?: Pick<Parameters<typeof createRuntime>[0], 'limits' | 'spendStore' | 'onProtection'>) {
   let metered = 0;
   const tracked: Model = { name: model.name, async generate(request) {
     const reply = await model.generate(request);
     if (reply.usage) metered++;
     return reply;
   } };
-  const app = createRuntime({ project: 'benchmark', model: tracked, limits: { timeoutMs: 30000, maxOutputTokens: 256 } });
+  const app = createRuntime({ project: 'benchmark', model: tracked, ...protection,
+    limits: { ...protection?.limits, perUser: false, timeoutMs: 30000, maxOutputTokens: 256 } });
   try {
     app.register(defineAgent({ ...base, id: 'extract',
       system: '从 text 提取订单号，answer 只填写完整编号，保留连字符。无订单号填未知。运单号不能当订单号。' }));
@@ -134,7 +137,13 @@ async function benchmark() {
     price: c.pricing,
   })) : [{ model: fixture, price: undefined }];
   const results = [];
-  for (const { model, price } of models) results.push(await evaluateModel(model, price));
+  // --live selects real models independently of the server's MODEL_MODE.
+  const limits = live && configuredLimits('shared', { ...process.env, MODEL_MODE: 'live' });
+  const ledger = limits ? await configuredSpendLedger(limits) : undefined;
+  try {
+    for (const { model, price } of models) results.push(await evaluateModel(model, price,
+      limits ? { limits, spendStore: ledger?.spend, onProtection: logProtection } : undefined));
+  } finally { await ledger?.close(); }
   const report = { suite: 'kit-v1', mode: live ? 'live' : 'fixture', at: new Date().toISOString(), results };
   console.table(results.map(({ rows, ranks, price, ...summary }) => summary));
   console.table(results[0]!.ranks);

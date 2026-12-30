@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { createRuntime, type createTextAssistant } from '../src/index.js';
-import { configuredModel } from '../src/service.js';
+import { configuredLimits, configuredModel, configuredSpendLedger, logProtection } from '../src/service.js';
+import { limits } from '../src/limits.js';
 
 const cases = z.array(z.strictObject({
   text: z.string().min(1).max(8000),
@@ -19,7 +20,11 @@ export async function evaluate(assistant: ReturnType<typeof createTextAssistant>
         expected[name]!.length !== new Set(expected[name]).size)) throw new Error('INVALID_CASE');
   }
   if (live && process.env.MODEL_MODE !== 'live') throw new Error('INVALID_CONFIG');
-  const runtime = createRuntime({ project: agent.id, model: live ? configuredModel(offline) : offline });
+  const model = live ? configuredModel(offline) : offline;
+  const policy = live ? configuredLimits('shared') : limits({ perUser: false });
+  const ledger = await configuredSpendLedger(policy);
+  const runtime = createRuntime({ project: agent.id, model, limits: policy,
+    spendStore: ledger?.spend, onProtection: logProtection });
   const report = { total: samples.length, matched: 0, failed: 0, missing: 0, unexpected: 0, mismatchRows: [] as number[] };
   try {
     runtime.register(agent);
@@ -45,5 +50,5 @@ export async function evaluate(assistant: ReturnType<typeof createTextAssistant>
       else report.mismatchRows.push(index + 1);
     }
     return report;
-  } finally { await runtime.close(); }
+  } finally { await Promise.all([runtime.close(), ledger?.close()]); }
 }

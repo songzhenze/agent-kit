@@ -63,6 +63,8 @@ STUDIO_REPORT="$BENCH_OUTPUT" pnpm studio
 
 `BENCH_MODELS` 支持 1–8 组独立配置。接入 OpenAI 或兼容服务时，应填写实际部署名、服务商文档中的 HTTPS baseURL 和保存密钥的环境变量名。请只用授权的目标地址，外部调用可能计费。默认 `method` 为 `jsonSchema`，也可选 `functionCalling`。先确认目标模型支持嵌套结构化输出与工具分支。本轮未实测线上 GPT、DeepSeek 或通义千问服务。
 
+`pnpm benchmark --live` 会使用[应用预算](operations.md#请求频率与消费保护)，即使 HTTP 服务配置为离线。各候选模型共用独立项目 `benchmark` 的日预算，按 `AGENT_INPUT_PER_MILLION` 和 `AGENT_OUTPUT_PER_MILLION` 统一估算。多种定价时可用同币种的最高输入、输出单价做保护。每个模型的 `pricing` 只用于生成对照报告。任务超限会计为失败，比较模型质量前请检查错误码。普通离线基线不读消费预算。
+
 如需费用对比，为每个模型单独配置 `pricing`。以下费率仅用于演示字段格式。
 
 ```json

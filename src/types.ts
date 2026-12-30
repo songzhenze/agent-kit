@@ -3,7 +3,7 @@ import type { ZodType } from 'zod';
 export type Code =
   | 'INVALID_CONFIG' | 'INVALID_INPUT' | 'INVALID_OUTPUT' | 'NOT_FOUND' | 'FORBIDDEN'
   | 'CONFLICT' | 'VERSION_CHANGED' | 'EXPIRED' | 'CANCELLED' | 'TIMEOUT' | 'BUSY'
-  | 'BUDGET_EXCEEDED' | 'MODEL_BUSY' | 'MODEL_ERROR' | 'TOOL_ERROR' | 'STALE_ACTION'
+  | 'USER_LIMIT' | 'BUDGET_EXCEEDED' | 'MODEL_BUSY' | 'MODEL_ERROR' | 'TOOL_ERROR' | 'STALE_ACTION'
   | 'UNCERTAIN' | 'NOT_APPLIED' | 'NO_EVIDENCE' | 'INTERNAL_ERROR';
 
 export class KitError extends Error {
@@ -19,9 +19,17 @@ export interface ModelRequest {
   schema: ZodType;
   maxTokens: number;
   signal: AbortSignal;
+  /** Read usage even when the SDK rejects a truncated completion. Never sent to the model. */
+  captureRejectedUsage?: boolean;
 }
 
 export type Usage = { inputTokens: number; outputTokens: number; estimatedCost?: number };
+export type ProtectionDetail =
+  | { kind: 'rate_limit'; scope: 'user' | 'runtime'; reason: 'concurrency' | 'per_minute' }
+  | { kind: 'task_budget'; agent: string; taskId: string; usage?: Usage }
+  | { kind: 'daily_warning' | 'daily_limit' | 'daily_blocked'; day: string; spent: number; limit: number }
+  | { kind: 'usage_missing' | 'accounting_error'; day: string };
+export type ProtectionEvent = { project: string; at: number } & ProtectionDetail;
 export interface ModelReply { value: unknown; usage?: Usage }
 export interface Model { readonly name: string; generate(request: ModelRequest): Promise<ModelReply> }
 

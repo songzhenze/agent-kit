@@ -96,6 +96,8 @@ export function createChannelRouter(options: ChannelOptions) {
     });
     row.data.task = task.id;
     if (task.status === 'waiting') return { session, pending: await review(row.data, task, origin) };
+    if (task.error === 'BUDGET_EXCEEDED')
+      return { pending: [reply(origin, '本次请求已达用量限制，请稍后再试或联系管理员。')] };
     if (task.error === 'NO_EVIDENCE') return { session, pending: [reply(origin, '没有找到可引用的资料，请补充关键词。')] };
     const result = task.status === 'succeeded' ? display(task) : status(task);
     // The requester's document permissions do not authorize every group member.
@@ -138,11 +140,14 @@ export function createChannelRouter(options: ChannelOptions) {
       try { prepared = await prepare(row, actor); }
       catch (error) {
         if (!(error instanceof KitError) || ['BUSY', 'INTERNAL_ERROR'].includes(error.code)) throw error;
-        prepared = { pending: [reply(event, '未处理该请求（' + error.code + '）')] };
+        prepared = error.code === 'USER_LIMIT'
+          ? { pending: [reply(event, '请求较多，请稍后再试。')] }
+          : { session: 'null', pending: [reply(event, '未处理该请求（' + error.code + '）')] };
       }
       row.data.pending = prepared.pending;
       row.attempts = 0;
-      await store.save(row, 'send', now() + 120_000, prepared.session ?? 'null');
+      // A denied request has no new context. An explicit /reset still stores JSON null.
+      await store.save(row, 'send', now() + 120_000, prepared.session);
     }
     const pending = row.data.pending;
     for (const output of [...pending]) {

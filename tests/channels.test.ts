@@ -12,7 +12,7 @@ const message = (id: string, text: string, user = 'alice', group?: string): Chan
   ({ id, user, group, kind: 'text', text });
 const click = (id: string, card: string, approve = true, user = 'lead'): ChannelEvent =>
   ({ id, user, kind: 'decision', card, approve });
-function harness(t: TestContext) {
+function harness(t: TestContext, limits?: Partial<kit.Limits>) {
   const project = 'test-' + randomUUID();
   const directory = mkdtempSync(join(tmpdir(), 'kit-inbox-'));
   const sent: Delivery[] = [];
@@ -25,7 +25,7 @@ function harness(t: TestContext) {
   async function open(account = 'bot', databaseUrl?: string) {
     const storage = kit.sqliteStore(directory);
     const runtime = kit.createRuntime({
-      project, storage, now: () => state.now,
+      project, storage, limits, now: () => state.now,
       model: kit.fakeModel(({ input }) => { state.generations++; return input; }),
     });
     const plain = kit.defineAgent({ id: 'summary', version: '1', input: text, output: text,
@@ -88,6 +88,25 @@ test('异步入队按机器人去重，同会话按序追问和补充，跨用�
     await second.handle(message('m9', '另一机器人'), message('m11', '/draft 不同任务'));
     assert.equal(state.generations, 5);
   } finally { await second.close(); }
+});
+
+test('限流不重试、不清空或替换上次会话，恢复后可以继续补充', async t => {
+  for (const limits of [{ perUser: { perMinute: 1 } }, { maxTotalTokens: 50 }]) {
+    const { open, state, sent } = harness(t, limits);
+    const app = await open();
+    try {
+      await app.handle(message('1', '周会'), message('2', '内容'.repeat(50)));
+      assert.equal(state.generations, limits.perUser ? 1 : 2);
+      assert.equal(sent.length, 2);
+      assert.match(JSON.stringify(sent[1]), limits.perUser ? /稍后再试/ : /用量限制/);
+    } finally { await app.close(); }
+    const resumed = await open();
+    try {
+      await resumed.handle(message('3', '/more 时间'));
+      assert.equal((await resumed.tasks()).length, limits.perUser ? 2 : 3);
+      assert.ok((await resumed.tasks()).some(task => (task.result as { text: string } | undefined)?.text === '周会\n时间'));
+    } finally { await resumed.close(); }
+  }
 });
 
 test('私聊审核卡绑定原任务、版本和指定审核人，群内无草稿，重启后只执行一次', async t => {

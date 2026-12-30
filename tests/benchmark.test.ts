@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluateModel, fixture, summarize } from '../examples/benchmark.js';
+import { memoryStore } from '../src/index.js';
+
+test('评测模型共享同一日预算，普通离线基线不受影响', async t => {
+  const { ledger, close } = memoryStore();
+  t.after(close);
+  const protection = { spendStore: ledger.spend,
+    limits: { cost: { inputPerMillion: 1, outputPerMillion: 1, maxDailyCost: 0.000001 } } };
+  const first = await evaluateModel(fixture, undefined, protection);
+  assert.equal(first.matched, 1);
+  const second = await evaluateModel(fixture, undefined, protection);
+  assert.ok(second.rows.every(row => row.error === 'BUDGET_EXCEEDED' && row.calls === 0));
+});
 
 test('离线基线覆盖提取、工具调用与引用，报告不包含原始输入或响应', async () => {
   const result = await evaluateModel(fixture);

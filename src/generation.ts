@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Tracer } from './trace.js';
+import type { DailyBudget } from './spend.js';
 import type { Limits, metering } from './limits.js';
 import { assertPrivateTracing } from './model.js';
 import {
@@ -81,6 +82,7 @@ type Options = {
   input: unknown;
   context: RunContext;
   model: Model;
+  budget?: DailyBudget;
   limit: Limits;
   trace: Tracer;
   meter: ReturnType<typeof metering>;
@@ -91,7 +93,7 @@ type Options = {
 };
 
 // Only the final, validated result leaves these closures for the approval graph.
-export function generation({ spec, input, context, model, limit, meter, trace, memory, rounds, passages, references }: Options) {
+export function generation({ spec, input, context, model, budget, limit, meter, trace, memory, rounds, passages, references }: Options) {
   const { signal, actor } = context;
   const { reader, planning } = spec;
   const observations: Observation[] = [];
@@ -161,11 +163,15 @@ export function generation({ spec, input, context, model, limit, meter, trace, m
     return trace.run({ stage: 'model', attempt: rounds.length + 1 }, signal, async () => {
       assertPrivateTracing();
       const safe = payload(roundsLeft);
-      if (spec.rag && (spec.authorize(actor) !== true ||
-          passages!.some(item => spec.rag!.authorizeRead(actor, item.documentId) !== true))) throw new KitError('FORBIDDEN');
       const maxTokens = meter.outputLimit();
-      meter.charge('model');
-      const reply = await model.generate({ system, input: safe, schema, signal, maxTokens });
+      const send = () => {
+        if (((spec.rag || budget) && spec.authorize(actor) !== true) ||
+            passages?.some(item => spec.rag!.authorizeRead(actor, item.documentId) !== true)) throw new KitError('FORBIDDEN');
+        meter.charge('model');
+        return model.generate({ system, input: safe, schema, signal, maxTokens,
+          ...(budget && { captureRejectedUsage: true }) });
+      };
+      const reply = budget ? await budget.chat(signal, send) : await send();
       signal.throwIfAborted();
       meter.record(reply.usage);
       return parse(schema, reply.value, 'INVALID_OUTPUT');

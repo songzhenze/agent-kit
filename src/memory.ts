@@ -1,5 +1,6 @@
 import { embed, terms } from './retrieval.js';
 import type { metering } from './limits.js';
+import type { DailyBudget } from './spend.js';
 import { z } from 'zod';
 import {
   KitError, type Actor, type AgentMemory, type Definition, type DocumentVersion,
@@ -185,7 +186,7 @@ export function agentMemory(project: string, store: MemoryRepository | undefined
   };
 }
 
-type RecallRequest = { input: unknown; signal: AbortSignal; meter: ReturnType<typeof metering> };
+type RecallRequest = { input: unknown; signal: AbortSignal; meter: ReturnType<typeof metering>; budget?: DailyBudget };
 type Retrieval = NonNullable<AgentMemory<unknown, unknown>['retrieval']>;
 
 // Extractive summary: prefer sentences sharing terms across the passage, remove
@@ -240,9 +241,9 @@ async function selectMemory(context: MemoryContext, config: Retrieval, request: 
     const texts = [query, ...items.map(item => item.text)];
     let target: number[] | undefined;
     for (let i = 0; i < texts.length; i += 16) {
-      authorize();
       meter.outputLimit();
-      const { vectors, inputTokens } = await embed(config.embeddings, texts.slice(i, i + 16), signal);
+      const { vectors, inputTokens } = await embed(config.embeddings, texts.slice(i, i + 16), signal,
+        request.budget, authorize);
       meter.record(inputTokens === undefined ? undefined : { inputTokens, outputTokens: 0 });
       target ??= vectors[0]!;
       for (const [j, vector] of vectors.entries()) {
