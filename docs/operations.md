@@ -36,6 +36,59 @@ docker run --rm --env-file /secure/path/runtime.env \
 
 容器默认生产模式，以 node 用户运行。上面的环境文件需提供 DATABASE_URL 和两枚独立令牌，保留容器内 HOST=0.0.0.0，端口只映射至宿主机回环。请根据实际环境替换路径。示例数据不应用于线上，客户项目应替换模拟工具，并将持久化数据置于外部服务或受控持久卷。发布前在目标架构构建镜像，实际验证依赖、连接、权限和优雅退出。当前交付未做容器实测。
 
+## 可选桌面操作
+
+`pnpm demo:desktop` 仅使用离线模型和内存数据。真实桌面需要在员工本机显式创建驱动。默认 HTTP、企微、MCP 和工作台不注册桌面工具。生成项目复制 TypeScript 适配器、离线示例和测试，原生程序及本仓库的 macOS 验收脚本不随项目分发。
+
+### 部署与接入
+
+1. 从 [Vercel Labs 官方发行页](https://github.com/vercel-labs/agent-desktop/releases/tag/v1.4.1) 选择平台匹配的原生包，对照发行摘要校验。macOS 保留同目录下的 helper。只使用可信路径，运行 `agent-desktop version` 确认发行版本 1.4.1、JSON 版本 2.7。通过 `agent-desktop permissions` 查看状态，本模块不主动申请授权。升级时重新验收再替换二进制，并重启工作进程。
+2. 用测试账号在指定应用确认窗口标题、记录编号字段和业务字段的唯一 `native_id.value`。只处理可读取字符串值的 `textfield` 和 `statictext`，写入限定支持 `SetValue` 的文本框。检查页面是否自动保存或触发通知，存在副作用时不要配置成草稿。禁止选择密码或支付字段。不支持稳定标识的应用需要单独评估。
+3. 从可信配置传入原生二进制绝对路径。用 `createAgentDesktop` 创建驱动，注入 `createDesktopTool` 或 `createDesktopTransfer`。可用其他实现替换 `DesktopDriver`，替换时同样要复核目标、处理取消、验证写后结果。不要把驱动本身暴露给模型。
+4. 绑定专用本机用户与可信进程，尽量指定实际 `pid`。应用名和窗口标题仅用于定位，不证明账号、业务权限或软件身份。每个桌面使用一个执行进程，建议设置 `limits.concurrency = 1` 和短审批期限。进程内只允许一个填入动作同时执行，多进程之间没有共享业务锁。
+
+### 只读查询
+
+将下例的工具放入现有 Agent 的 `planning.tools`。真实业务把示例中的用户与订单判断换成当前账号的记录权限检查。Agent 的 `validate` 应核对返回值来自本次请求对应记录的工具结果。
+
+```ts
+import { createAgentDesktop, createDesktopTool } from '../src/index.js';
+
+const driver = createAgentDesktop(process.env.AGENT_DESKTOP_BIN!);
+const lookup = createDesktopTool({
+  name: 'arrival', description: '核对订单中的 ETA 或 ATA',
+  driver, source: { app: 'KitOrder', title: 'Order', record: 'Order', fields: ['ETA', 'ATA'] },
+  authorize: (actor, query) => actor.roles.includes('read-orders') && query.record === 'DEMO-1024',
+});
+```
+
+模型可选择获准的 `record` 和 `field`。程序核对当前窗口上的记录编号，只返回所选字段值。读取不触发点击、滚动或键入。
+
+### 审批后跨应用填入
+
+参考 `examples/desktop.ts` 的 `orderTransfer`。将真实驱动传给工厂，将返回的定义注册到带获准模型的本机运行时。通过 `start` 提交 `{ record, goal }` 与可信身份、唯一请求编号。示例只允许 DEMO-1024 和“填写预计到港日期”或“填写实际到港日期”。`authorizeRecord` 在读取前核验记录，`validate` 将目标语义、来源字段与日期格式绑定。更换字段及业务约束时递增 Agent 版本。
+
+固定流程每次提案调用一次模型。模型只能从允许的来源字段选择原值，审批人核对来源、订单、目标、旧值和新值后，用任务的 `revision` 调用 `decide`。提案中的 `result.revision` 只用于绑定界面状态。示例的自动批准仅供虚构数据验收。重新打开窗口、记录不符、来源或旧值发生变化时，不得沿用旧提案。系统使用新快照中的控件引用，通过标准输入传值，要求 CLI 验证且再次回读目标订单与字段。`verified: element_value` 只证明控件当时显示该值，`applicationCommit: not_verified` 表示后台保存未经验证。
+
+- **停止与恢复**　向 `start` 和 `decide` 传入本机停止按钮关联的 `AbortSignal`。运行时 `cancel` 仅适用于运行中或待审任务。执行阶段中断、回执缺失或核验失败时按 `uncertain` 人工核对，禁止自动重放。界面操作无法原子完成旧值比较与写入，停止无法撤销已送达事件。
+- **数据与开销**　CLI 在本机读取指定窗口的紧凑控件树，使用临时状态目录，正常退出或报错后清理。进程异常终止可能留下临时文件。模型不接收整棵树或截图，填入任务会发送目标、原值、候选字段、订单和版本。提案和回执受现有账本及检查点的留存策略约束。外部模型需事先获准。一次运行时读取可包含多个本机命令，模型调用次数不能换算成 token 降幅。
+- **异常处理**　启动失败、版本不符、桌面锁定、权限不足、窗口不唯一、快照不完整、字段不可读或重复都应停止。检查桌面状态及本机配置，禁止通过全屏截图或坐标点击回退。单个命令最多 6 秒，标准输出上限 1 MiB，字段值最多 512 字符。只接受明确返回的字符串值。
+
+## 多 Agent 协作
+
+在 `examples/dispatch.ts` 查看完整配置，执行 `pnpm demo:multi-agent` 离线复现。对普通 Agent 增加 `collaboration` 后，该 Agent 负责分解和汇总。仅需向运行时注册协调者。角色配置随协调者一起发布，修改角色、工具、数据范围或提示词时递增协调者版本。
+
+1. **拆分任务**　协调者的模型收到 `{ input, maxTasks }`。角色名、职责和各自参数结构在响应 schema 中声明。模型可以按输入选择角色，例如返回 `{"tasks":[{"role":"inventory","input":{"sku":"box"}},{"role":"shipping","input":{"route":"east"}}]}`。只接受白名单角色。角色总数 1–16，`maxTasks` 默认 4，允许 1–8，运行时还会按剩余步数下调。空计划、重复的角色与参数组合、非法参数均会失败。相同角色可以处理不同参数。
+2. **检查整份计划**　用 `defineRole` 声明 `name`、`description`、`system`、Zod `input` 与 `output`、`authorize(actor, input)`，可加 `planning` 和 `validate(output, input, observations)`。建议使用 `z.strictObject` 拒绝额外字段。运行时先校验所有分工和角色权限。业务方可用 `collaboration.validatePlan(tasks, input)` 强制要求特定角色参与、限制可查询的记录，拒绝漏项、换单和多余查询。例子中自提只核对库存，配送必须同时核对商品和线路。
+3. **按计划顺序执行**　每项使用单独的系统提示、输入、观测和输出结构。未启用规划时模型直接收到自己的参数。启用后按下方 ReAct 协议使用该角色的只读工具。每次模型调用、工具尝试和结果校验都会复查角色权限。工具还须按调用者和实际参数自行鉴权。角色没有独立的外部调用入口，不继承父任务的记忆、资料、工具或其他角色结果，不能注册写动作或递归分派。
+4. **汇总与复核**　所有角色通过校验后，协调者收到原始 `input` 和按分工顺序排列的 `contributions: [{ role, input, output }]`。可同时启用固定资料、记忆、RAG 和协调者自己的 ReAct。用第六个参数 `validate(output, input, source, observations, evidence, contributions)` 对照角色结果重算关键结论。任一环节失败即停止，只有最终结果可参与摘要、进入审批和写入。已生成的提案和历史任务按父任务权限访问，涉及敏感结果时应同时限制父任务的发起、查看、审批与写入权限。
+
+所有阶段复用一个任务、发起人、模型适配器、截止时间和预算。每次生成、工具读取或重试分别计一步。两个单次生成的角色共需 4 步，两个各查一次工具的角色共需 8 步，需在 `createRuntime` 设置 `limits: { maxSteps: 8 }` 或更高。审批和写入另留 2 步，RAG 和固定读取另计。令牌、费用与项目日预算按已有机制累计。汇总上下文无法容纳全部贡献时返回 `BUDGET_EXCEEDED`。运行时不会自动舍弃某个角色的结果。
+
+自定义模型可通过 `request.collaboration` 区分 `decompose`、`delegate` 和 `aggregate`，内置适配器不会把这项元数据直接发给供应商。上线前确认供应商支持嵌套联合类型。角色可以访问分配给自己的输入，协调者可见全部分工和结果，须事先确认可发送范围。
+
+`task.trace` 通过 `phase` 区分阶段，角色步骤含注册名 `role` 和从 1 开始的 `subtask`，分解校验的 `count` 表示子任务数。计划正文、子任务参数和中间结果仅在本次运行中保留，不另存进检查点。最终结果本身可能含业务数据。审批恢复复用已保存的最终提案，执行中途退出不支持从单个子任务续跑。
+
 ## 自主规划与记忆
 
 从 `examples/react.ts` 和 `pnpm demo:react` 开始。示例用离线模型按实际查询结果选择下一步，演示时只读会议室状态。原有 Agent 无需修改。启用任一能力会改变发给模型的输入结构，上线前应更新 Agent 版本、离线模型和验收样例。

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { checkPlanning, generation, json, parse } from './generation.js';
+import { checkCollaboration, collaborativeGeneration } from './collaboration.js';
 import { checkRag, knowledgeBase } from './knowledge.js';
 import { agentMemory, checkMemory } from './memory.js';
 import { prepare, resume } from './graph.js';
@@ -99,6 +100,7 @@ export function createRuntime(options: Options) {
     const entry: Spec = Object.freeze({
       ...spec, reader: reader && Object.freeze({ ...reader }), action: action && Object.freeze({ ...action }),
       planning: spec.planning && checkPlanning(spec.planning, action?.name),
+      collaboration: spec.collaboration === undefined ? undefined : checkCollaboration(spec.collaboration, action?.name),
       memory: spec.memory && checkMemory(spec.memory, ledger.memory),
       rag: spec.rag === undefined ? undefined : checkRag(spec.rag, ledger.knowledge),
     });
@@ -196,7 +198,8 @@ export function createRuntime(options: Options) {
             for (const { documentId, revision } of passages)
               if (!sources.some(s => s.documentId === documentId)) sources.push({ documentId, revision });
           }
-          const steps = generation({
+          const generate = spec.collaboration ? collaborativeGeneration : generation;
+          const steps = generate({
             spec, input, model, budget, limit, meter, trace, rounds, context: { actor, runId, project, signal },
             passages, references: citations,
             // History cannot introduce evidence from documents outside this retrieval.

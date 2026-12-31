@@ -68,6 +68,9 @@ async function inspect(target, name, profile) {
   assert.ok((await read('README.md')).includes('pnpm demo:react'));
   assert.ok((await read('OPERATIONS.md')).includes('agent_kit_memory'));
   assert.ok(pkg.scripts['demo:rag'] && (await read('README.md')).includes('pnpm demo:rag'));
+  assert.ok(pkg.scripts['demo:desktop'] && !pkg.scripts['verify:desktop']);
+  assert.ok((await read('README.md')).includes('pnpm demo:desktop'));
+  assert.ok(pkg.scripts['demo:multi-agent'] && (await read('README.md')).includes('pnpm demo:multi-agent'));
   assert.ok((await read('OPERATIONS.md')).includes('agent_kit_knowledge'));
   assert.ok((await read('OPERATIONS.md')).includes('AGENT_DAILY_COST'));
   assert.ok((await read('README.md')).includes('(WECOM.md)'));
@@ -225,7 +228,7 @@ async function verify(template) {
     await command(node, generate, root, 1);
     assert.equal(await readFile(readme, 'utf8'), 'keep-me');
     console.log(name, '已独立生成，文件和依赖检查通过，重复生成未覆盖原文件。');
-    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:react'], ['demo:rag'], ['demo:wecom']]) {
+    for (const args of [['install', '--offline', '--frozen-lockfile'], ['test'], ['demo'], ['demo:react'], ['demo:desktop'], ['demo:multi-agent'], ['demo:rag'], ['demo:wecom']]) {
       phase = 'pnpm ' + args.join(' ');
       await command('pnpm', args, target);
       console.log(phase + ' 通过。');

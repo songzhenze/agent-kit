@@ -1,6 +1,6 @@
 # 初构 Agent Kit
 
-为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。支持结构化提取、多轮只读查询、长期偏好、会话摘要和带原文引用的知识库问答。写操作由有权限的人确认后执行。离线演示无需模型或企微账号。
+为独立的客户项目提供 TypeScript 运行时、HTTP 入口、可选的企业微信机器人和项目生成器。支持结构化提取、多轮只读查询、多 Agent 协作、长期偏好、会话摘要和带原文引用的知识库问答。写操作由有权限的人确认后执行。离线演示无需模型或企微账号。
 
 我们的愿景是用 AI 改造各行各业的工作流。先沿用客户现有流程，帮一线员工在具体环节提效。积累足够的行业经验、验证工具成熟度后，再和客户评估是否值得重构。新项目可从[现有工作流提效与验收模板](docs/workflow-brief.md)和[架构提案](docs/delivery-architecture.md)开始。
 
@@ -91,19 +91,41 @@ try {
 }
 ```
 
-默认只生成一次。可以用 `reader` 加载固定资料，按需开启规划、记忆和 RAG。带审批的流程使用 LangGraph.js 的 StateGraph、interrupt 和 Command。多 Agent 调度和可视化编排尚未内置。
+默认只生成一次。可以用 `reader` 加载固定资料，按需开启规划、协作、记忆和 RAG。带审批的流程使用 LangGraph.js 的 StateGraph、interrupt 和 Command。
 
 | 要做的事 | 从哪里改 |
 | --- | --- |
 | 定义输入输出、提示、业务版本和谁能发起 | [示例任务](examples/agents.ts) 中的 `extract` 和 `draftExample` |
 | 对接只读资料 | `reader.read` 接收校验后的输入和服务端上下文，返回值须通过 `reader.output`。模型看到的是 `{ input, source }` |
-| 校验事实和计算规则 | `validate(output, input, source, observations, evidence)` 必须返回 true 才能继续。第四个参数包含本次规划的完整查询记录，第五个参数包含核对后的引文。金额和业务规则应由应用代码核实 |
+| 校验事实和计算规则 | `validate(output, input, source, observations, evidence, contributions)` 必须返回 true 才能继续。后三个参数依次为本次规划的完整查询记录、核对后的引文、已校验的角色贡献。金额和业务规则应由应用代码核实 |
 | 审批后写入系统 | `action.authorize` 检查审核权限，`current` 只读核对当前版本，`execute` 使用 `idempotencyKey` 并返回确认回执。参考 [草稿示例](examples/draft.ts) |
 | 接入模型 | 使用 [LangChain.js 适配器](src/model.ts) 或实现 [Model](src/types.ts)。详见 [运维说明](docs/operations.md) |
 | 持久化和观测 | `storage` 传入 SQLite 或 PostgreSQL，`onEvent` 默认仅收到状态、错误码、用量和耗时等元数据 |
 | 接入已有应用 | 通过 [SDK 入口](src/index.ts) 或 [HTTP 适配器](src/http.ts) 注入可信身份，密钥只留在服务端 |
 
 示例注册了两个 Agent，共享同一套底座。客户字段、行业规则、第三方接口和访问策略保留在各自的应用里。通用模板不预置行业逻辑。
+
+## 可选桌面操作
+
+用 `pnpm demo:desktop` 离线演示“从订单读取预计到港日期 → 确认订单与变更 → 填入另一应用的草稿 → 回读”。该命令使用模拟窗口和离线模型，不接触真实桌面。查看[示例](examples/desktop.ts)、[业务接口](src/desktop.ts)与 [Agent Desktop 适配器](src/agent-desktop.ts)。
+
+在已解锁的 macOS 上，可用 `pnpm verify:desktop` 测试真实 CLI 和两个临时原生应用。需要 Swift 编译器、辅助功能权限及 [Agent Desktop v1.4.1](https://github.com/vercel-labs/agent-desktop/releases/tag/v1.4.1) 原生发行包。可用 `AGENT_DESKTOP_BIN` 指定可执行文件绝对路径，默认使用 `output/agent-desktop-1.4.1/agent-desktop`。验收仅对自建测试进程的虚构订单模拟批准，按 Ctrl+C 可停止。
+
+现有服务默认不开启桌面访问。读字段可接入 ReAct，填草稿必须通过审批，首版不开放任意点击、键盘指令、自动提交或截图。接入与限制见[运维说明](docs/operations.md#可选桌面操作)。
+
+## Multi-Agent 协作
+
+执行 `pnpm demo:multi-agent` 运行[发货评估示例](examples/dispatch.ts)。在工作台可选择「新建任务 → 协作发货评估」，展开任务分解、库存核对、物流核对、结果汇总，查看每次工具调用和校验。
+
+| 虚构订单 | 协调者分工 | 离线结果 | 模型调用 / 只读查询 |
+| --- | --- | --- | --- |
+| S100 配送 8 件 | 库存、物流 | 库存 12 件，今日可揽收，可发货 | 6 / 2 |
+| S200 配送 6 件 | 库存、物流 | 库存 3 件，今日无法揽收，先补货 | 6 / 2 |
+| S300 自提 5 件 | 仅库存 | 库存 12 件，可自提 | 4 / 1 |
+
+用 `defineRole` 配置每个角色的系统提示、输入输出、权限和可选的只读工具。用 `defineAgent` 的 `collaboration: { roles: [inventory, shipping], maxTasks: 2, validatePlan }` 启用协作。模型提出分工，运行时先检查整份计划，再按顺序执行角色。协调者将已校验的贡献汇总为一个结构化结果，业务代码复核结论。任何角色失败都会停止，写操作仍需统一审批。
+
+各阶段共享一个任务的时间、步数、token 和费用预算。配送示例设置 `limits.maxSteps = 8`，启用审批与写入还需另留 2 步。分工与子任务结果仅用于当前运行，Trace 保存角色名、步骤和耗时等元数据。详见[协作协议与边界](docs/operations.md#多-agent-协作)及[专项测试](tests/collaboration.test.ts)。
 
 ## 自主规划与长期记忆
 
@@ -210,6 +232,7 @@ unset RUN_TOKEN REVIEW_TOKEN
 | `pnpm verify:wecom` | 使用官方 SDK 与本机 WebSocket 模拟服务互发消息，需要回环权限和可选依赖 |
 | `pnpm demo` | 两个通用示例，实际写入一次临时 SQLite 数据库 |
 | `pnpm demo:react` | 按偏好查询、根据工具结果调整计划、跨会话召回与清除 |
+| `pnpm demo:multi-agent` | 订单拆分、按需分派角色、独立查询、汇总及业务复核 |
 | `pnpm demo:rag` | 员工手册问答、权限筛选和出处核对 |
 
 详细结果见[验收记录](docs/verification.md)。交付前检查 [部署、故障恢复与升级](docs/operations.md) 和 [选型与架构](docs/architecture.md)。内置模型协议测试使用真实 LangChain 客户端和模拟网络响应。供应商兼容、生产网络、权限体系与容器运行环境仍需按目标项目验收。

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowUpRight, BookOpen, Box, BrainCircuit, ChartNoAxesColumn, ChevronRight,
   CircleCheck, CircleX, Clock3, Coins, Database, FileText, Layers3, ListChecks, Plus, RefreshCw,
-  Search, Server, Trash2, Truck, X, type LucideIcon,
+  Search, Server, Trash2, Truck, Users, X, type LucideIcon,
 } from 'lucide-react';
 import type { Passage, TraceSpan } from '../dist/src/index.js';
 import type { State } from './server.ts';
@@ -19,7 +19,7 @@ const stages: Record<TraceSpan['stage'], string> = {
   retrieve: '知识检索', rerank: '候选重排', recall: '记忆召回', model: '模型生成', plan: '计划校验', tool: '工具查询',
   sources: '来源复核', summarize: '提取摘要', validate: '结果校验', resume: '恢复审批', precondition: '条件复核', execute: '执行操作',
 };
-const label = (t: Task) => t.agent === 'delivery' ? '物流查询' : '知识问答';
+const label = (t: Task) => t.agent === 'dispatch' ? '协作发货评估' : t.agent === 'delivery' ? '物流查询' : '知识问答';
 const tokens = (t: Task) => (t.usage?.inputTokens ?? 0) + (t.usage?.outputTokens ?? 0);
 const percent = (n: number) => Number((100 * n).toFixed(1)) + '%';
 const time = (ms: number) => new Date(ms).toLocaleString('zh-CN', {
@@ -43,6 +43,46 @@ function Badge({ task }: { task: Task }) {
     {task.error ? '失败' : task.status === 'succeeded' ? '成功' : '运行中'}</span>;
 }
 
+function Steps({ spans }: { spans: TraceSpan[] }) {
+  return <ol className="trace">
+    {spans.map(span => <li key={span.seq} className={span.error ? 'failed' : ''}>
+      {span.error ? <CircleX /> : <CircleCheck />}
+      <strong>{stages[span.stage]}</strong>
+      {span.tool && <code>{span.tool}</code>}
+      {span.count !== undefined && <small>{span.count} {span.phase === 'decompose' ? '个子任务' : '个片段'}</small>}
+      {span.attempt && <small>第 {span.attempt} 次</small>}
+      {span.error && <code>{span.error}</code>}
+      <span>{span.durationMs.toFixed(2)} ms</span>
+    </li>)}
+  </ol>;
+}
+
+function Trace({ spans }: { spans: TraceSpan[] }) {
+  if (!spans.some(s => s.phase)) return <Steps spans={spans} />;
+  const groups: TraceSpan[][] = [];
+  for (const span of spans) {
+    const last = groups.at(-1);
+    if (last && last[0]!.phase === span.phase && last[0]!.subtask === span.subtask) last.push(span);
+    else groups.push([span]);
+  }
+  return <div className="team">{groups.map(group => {
+    const { seq, role, phase, subtask } = group[0]!;
+    if (!phase) return <Steps key={seq} spans={group} />;
+    const failed = group.some(s => s.error);
+    const name = role === 'inventory' ? '库存核对' : role === 'shipping' ? '物流核对' : role;
+    const title = phase === 'decompose' ? '任务分解' : phase === 'aggregate' ? '结果汇总' : subtask + ' · ' + name;
+    const count = group.find(s => s.stage === 'plan')?.count;
+    return <details key={seq} open={failed}>
+      <summary className={failed ? 'failed' : ''}>
+        <strong>{title}</strong>
+        <small>{count ? count + ' 个子任务' : role || '协调者'}</small>
+        <span>{group.filter(s => s.stage === 'model').length} 次生成</span>
+      </summary>
+      <Steps spans={group} />
+    </details>;
+  })}</div>;
+}
+
 function Detail({ task }: { task: Task }) {
   return <article className="card detail">
     <div className="line"><h2>{task.source || label(task)}</h2><Badge task={task} /></div>
@@ -54,17 +94,7 @@ function Detail({ task }: { task: Task }) {
       {task.error && <code>{task.error}</code>}
     </div>
     <div className="line"><h3><Activity /> 执行链路</h3><small>{task.metrics?.calls} 次生成 · {tokens(task)} tokens</small></div>
-    <ol className="trace">
-      {task.trace?.map(span => <li key={span.seq} className={span.error ? 'failed' : ''}>
-        {span.error ? <CircleX /> : <CircleCheck />}
-        <strong>{stages[span.stage]}</strong>
-        {span.tool && <code>{span.tool}</code>}
-        {span.count !== undefined && <small>{span.count} 个片段</small>}
-        {span.attempt && <small>第 {span.attempt} 次</small>}
-        {span.error && <code>{span.error}</code>}
-        <span>{span.durationMs.toFixed(2)} ms</span>
-      </li>)}
-    </ol>
+    <Trace key={task.id} spans={task.trace ?? []} />
   </article>;
 }
 
@@ -97,7 +127,7 @@ function Tasks({ tasks, selected, select }: { tasks: Task[]; selected: string; s
             select(task.id);
             if (matchMedia('(max-width: 840px)').matches) detail.current?.scrollIntoView();
           }}>
-            <span className={'tile ' + task.agent}>{task.agent === 'delivery' ? <Truck /> : <BookOpen />}</span>
+            <span className={'tile ' + task.agent}>{task.agent === 'dispatch' ? <Users /> : task.agent === 'delivery' ? <Truck /> : <BookOpen />}</span>
             <span className="summary"><strong>{task.source || label(task) + (task.answer ? ' · ' + task.answer.slice(0, 4) : '')}</strong>
               <small>{time(task.createdAt)} · {task.metrics?.elapsedMs} ms</small></span>
             <Badge task={task} /><ChevronRight />
@@ -158,8 +188,13 @@ function Dialog({ modal, close, submit, busy, error }: {
       {modal.kind === 'run' && <>
         <label>任务类型<select value={mode} name="agent" onChange={e => setMode(e.target.value)}>
           <option value="handbook">知识问答</option><option value="delivery">物流查询</option>
+          <option value="dispatch">协作发货评估</option>
         </select></label>
         {mode === 'handbook' ? <label>问题<input required name="text" maxLength={256} defaultValue="差旅报销需要什么材料？" /></label>
+          : mode === 'dispatch' ? <label>发货订单<select name="text">
+            <option value="S100">S100 · 配送 8 件</option><option value="S200">S200 · 配送 6 件</option>
+            <option value="S300">S300 · 自提 5 件</option>
+          </select></label>
           : <label>示例订单<select name="text">{['A100', 'B200', 'A100 仅查位置', 'B200 仅查位置'].map(i => <option key={i}>{i}</option>)}</select></label>}
         <small>离线演示使用本地知识库和虚构订单。执行结果与摘要将保存在本机。</small>
       </>}

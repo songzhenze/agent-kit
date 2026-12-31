@@ -13,12 +13,19 @@ export class KitError extends Error {
   }
 }
 
+export type CollaborationStep =
+  | { phase: 'decompose' }
+  | { phase: 'aggregate' }
+  | { phase: 'delegate'; role: string; subtask: number };
+
 export interface ModelRequest {
   system: string;
   input: unknown;
   schema: ZodType;
   maxTokens: number;
   signal: AbortSignal;
+  /** Local routing metadata, excluded from the built-in provider request. */
+  collaboration?: CollaborationStep;
   /** Read usage even when the SDK rejects a truncated completion. Never sent to the model. */
   captureRejectedUsage?: boolean;
 }
@@ -43,6 +50,9 @@ export type TraceSpan = {
   startedAt: number;
   durationMs: number;
   status: 'ok' | 'error';
+  phase?: CollaborationStep['phase'];
+  role?: string;
+  subtask?: number;
   tool?: string;
   attempt?: number;
   count?: number;
@@ -124,6 +134,28 @@ export interface Planning {
 
 export type Observation = { tool: string; input: unknown; output: unknown };
 
+// Only the coordinator can publish a result, use persistent context or propose an action.
+export interface Role<I = unknown, O = unknown> {
+  name: string;
+  description: string;
+  system: string;
+  input: ZodType<I>;
+  output: ZodType<O>;
+  authorize(actor: Actor, input: I): boolean;
+  planning?: Planning;
+  validate?(output: O, input: I, observations: readonly Observation[]): boolean;
+}
+
+export type Assignment = { role: string; input: unknown };
+export type Contribution = Assignment & { output: unknown };
+
+export interface Collaboration<I> {
+  roles: readonly Role[];
+  maxTasks?: number;
+  // Check coverage and bind model-selected inputs to the original request before dispatch.
+  validatePlan?(tasks: readonly Assignment[], input: I): boolean;
+}
+
 export interface AgentMemory<I, O> {
   keys?: readonly string[];
   ttlMs?: number;
@@ -182,8 +214,10 @@ export interface Definition<I, O, R = undefined> {
   authorize(actor: Actor): boolean;
   reader?: Reader<I, R>;
   planning?: Planning;
+  collaboration?: Collaboration<I>;
   memory?: AgentMemory<I, O>;
   rag?: RagOptions<I>;
-  validate?(output: O, input: I, source: R, observations: readonly Observation[], evidence: readonly Evidence[]): boolean;
+  validate?(output: O, input: I, source: R, observations: readonly Observation[], evidence: readonly Evidence[],
+    contributions: readonly Contribution[]): boolean;
   action?: Action<O>;
 }

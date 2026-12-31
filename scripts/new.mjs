@@ -25,6 +25,8 @@ async function create(path, ...args) {
   for (const file of [
     'src/types.ts', 'src/graph.ts', 'src/ledger.ts', 'src/limits.ts', 'src/spend.ts', 'src/model.ts', 'src/http.ts',
     'tests/protection.test.ts',
+    'src/desktop.ts', 'src/agent-desktop.ts', 'examples/desktop.ts', 'tests/desktop.test.ts',
+    'src/collaboration.ts', 'examples/dispatch.ts', 'tests/collaboration.test.ts',
     'src/generation.ts', 'src/memory.ts', 'examples/react.ts', 'tests/planning.test.ts', 'tests/memory.test.ts',
     'src/trace.ts', 'src/knowledge.ts', 'src/retrieval.ts', 'examples/rag.ts', 'tests/rag.test.ts',
     'src/channels/types.ts', 'src/channels/text.ts', 'src/channels/store.ts', 'src/channels/router.ts',
@@ -85,6 +87,7 @@ async function create(path, ...args) {
   delete pkg.scripts.benchmark;
   delete pkg.scripts.new;
   delete pkg.scripts['verify:starter'];
+  delete pkg.scripts['verify:desktop'];
   delete pkg.scripts['verify:wecom'];
   await save('package.json', JSON.stringify(pkg, null, 2) + '\n');
   await save('README.md', (await read(starter + 'README.md'))

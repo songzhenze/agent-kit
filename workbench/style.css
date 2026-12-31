@@ -77,6 +77,14 @@ header small{display:flex;align-items:center;gap:6px}
 .trace svg{position:relative;background:white;color:#139477;box-shadow:0 0 0 4px white}
 .trace span{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .trace code{background:#f0f3f8;padding:2px 5px;border-radius:4px}
+.dispatch{background:#f2edff;color:#7851c6}
+.team{margin-top:14px;font-size:13px}
+.team details{border-top:1px solid var(--edge)}
+.team summary{padding:15px 0}
+.team summary small{margin-left:9px}
+.team summary span{float:right;color:var(--muted);font-size:12px}
+.team .trace{margin:0 0 10px 8px}
+.team .trace li{min-height:38px;gap:6px;flex-wrap:wrap}
 .failed,.failed svg,[role=alert]{color:#ad3b35}
 .empty{padding:42px;text-align:center;color:var(--muted)}
 .block{margin-bottom:20px}

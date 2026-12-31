@@ -1,5 +1,6 @@
 export { createRuntime, defineAgent } from './runtime.js';
 export { defineTool } from './generation.js';
+export { defineRole } from './collaboration.js';
 export { createTextAssistant } from './assistant.js';
 export { profileSchema, type Profile } from './profile.js';
 export { localReranker } from './retrieval.js';
@@ -16,3 +17,6 @@ export { textRoute } from './channels/text.js';
 export type { Address, ChannelEvent, Delivery, Route } from './channels/types.js';
 export { parseWecom, wecomSettings, wecomDelivery, sendWecomWebhook, type WecomSender } from './channels/wecom.js';
 export { connectWecom } from './channels/client.js';
+export { createAgentDesktop } from './agent-desktop.js';
+export { createDesktopTool, createDesktopTransfer, type DesktopDriver, type DesktopView, type DesktopState,
+  type DesktopTransfer, type DesktopTransferOptions } from './desktop.js';

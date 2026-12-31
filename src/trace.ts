@@ -1,6 +1,6 @@
 import { KitError, type Awaitable, type Code, type TraceSpan } from './types.js';
 
-type Step = Pick<TraceSpan, 'stage' | 'tool' | 'attempt' | 'count'>;
+type Step = Pick<TraceSpan, 'stage' | 'tool' | 'attempt' | 'count' | 'phase' | 'role' | 'subtask'>;
 
 // The task ID is the trace ID. Only allowlisted metadata survives the request.
 export function tracer(previous: TraceSpan[] = []) {

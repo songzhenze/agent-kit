@@ -8,11 +8,12 @@ import {
   type MemoryContext, type Observation,
 } from '../dist/src/index.js';
 import { summarize } from '../dist/examples/benchmark.js';
+import { dispatch, dispatchReply, dispatchSummary, orders } from '../dist/examples/dispatch.js';
 
 const port = Number(process.env.STUDIO_PORT ?? 4410);
 const host = '127.0.0.1';
 const project = 'studio';
-const actor = { id: 'local', roles: ['editor'] };
+const actor = { id: 'local', roles: ['editor', 'dispatch'] };
 const storage = sqliteStore(join(process.env.STUDIO_DATA ?? '../data', 'studio'));
 const access = { actor, sessionId: 'playground' };
 const allowed = (who: { id: string }) => who.id === actor.id;
@@ -27,7 +28,9 @@ const lookup = (name: string, description: string, values: typeof eta) => define
 });
 
 // Only the model and sample orders are fixtures. The runtime dispatches tools and stores traces.
-const model = fakeModel(({ input }) => {
+const model = fakeModel(request => {
+  if (request.collaboration) return dispatchReply(request);
+  const { input } = request;
   const data = input as { input: { text: string }; observations?: Observation[];
     memory: MemoryContext; knowledge?: { ref: number; text: string }[] };
   if (data.knowledge) {
@@ -43,7 +46,8 @@ const model = fakeModel(({ input }) => {
   const messages = seen.map((o, i) => (terse ? '' : i ? '预计送达 ' : '当前位于 ') + String(o.output));
   return { plan: [], next: { finish: { answer: id + ' · ' + messages.join('，') } } };
 });
-const app = createRuntime({ project, storage, model, limits: { perUser: false } });
+const app = createRuntime({ project, storage, model, limits: { perUser: false, maxSteps: 8 } });
+app.register(dispatch);
 const base = { version: '1', input: fields, output: answer, authorize: allowed,
   memory: {
     keys: ['format'], autoSummary: { select: (_: z.infer<typeof fields>, out: z.infer<typeof answer>) => out.answer, maxBytes: 256 },
@@ -61,10 +65,12 @@ app.register(defineAgent({ ...base, id: 'delivery', system: '使用工具查询�
 const runInput = z.discriminatedUnion('agent', [
   z.strictObject({ agent: z.literal('handbook'), text: fields.shape.text }),
   z.strictObject({ agent: z.literal('delivery'), text: z.enum(['A100', 'B200', 'A100 仅查位置', 'B200 仅查位置']) }),
+  z.strictObject({ agent: z.literal('dispatch'), text: z.enum(['S100', 'S200', 'S300']) }),
 ]);
 async function run(value: unknown) {
   const { agent, text } = runInput.parse(value);
-  return (await app.start(agent, { text }, { ...access, requestKey: randomUUID() })).id;
+  const input = agent === 'dispatch' ? orders[text] : { text };
+  return (await app.start(agent, input, { ...access, requestKey: randomUUID() })).id;
 }
 // Only expose the benchmark schema. In particular, never forward provider configuration.
 const count = z.int().nonnegative();
@@ -114,7 +120,7 @@ async function state() {
       }
     }
     tasks.push({ id, agent, status, createdAt, trace, metrics, usage, error, source,
-      answer: result ? answer.parse(result).answer : '' });
+      answer: !result ? '' : agent === 'dispatch' ? dispatchSummary(result) : answer.parse(result).answer });
   }
   return { tasks, documents: await app.knowledge.list('handbook', access),
     delivery: await app.recall('delivery', access), handbook: await app.recall('handbook', access), report };

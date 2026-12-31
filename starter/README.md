@@ -28,6 +28,10 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 运行 `pnpm demo:rag` 可体验[带原文引用的知识库问答](examples/rag.ts)。按[运维手册](../docs/operations.md#rag-知识库)配置文档权限、分块、检索和可选的向量模型。
 
+运行 `pnpm demo:desktop` 离线体验跨应用核对和审批后填草稿。真实桌面接入见[运维手册](OPERATIONS.md#可选桌面操作)，默认不启动桌面执行器。
+
+运行 `pnpm demo:multi-agent` 可体验[多 Agent 协作](examples/dispatch.ts)。协调者按订单拆分库存和物流核对任务，结合只读结果给出发货建议。按[运维手册](../docs/operations.md#多-agent-协作)配置角色、权限和步数。
+
 ## 企业微信机器人
 
 运行 `pnpm demo:wecom` 可离线验证摘要、补充内容和审批。接入内部智能机器人时参阅[企微配置与验收](WECOM.md)，按需运行 `pnpm build && pnpm wecom`。启用审核后写入本地示例草稿库，上线前替换为客户自己的业务逻辑。
